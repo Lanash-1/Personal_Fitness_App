@@ -76,6 +76,30 @@ class ToolEvalTest {
   }
 
   @Test
+  fun `a request the app turns down itself is scored as the app choosing no tool`() = runTest {
+    val declining =
+      object : CoachTool {
+        override val spec = com.bodyfitness.app.llm.ToolSpec("set_reminder", "Set a reminder.")
+        override val risk = ToolRisk.WRITE_LOW
+        override val profile = ToolProfile.FULL
+        override val label = "Setting a reminder"
+
+        override suspend fun execute(args: com.bodyfitness.app.llm.ToolArgs) = ToolOutcome(emptyMap())
+
+        override fun declines(said: String) = if ("water" in said) "I can only remind you to train." else null
+      }
+    val eval = ToolEval(engine, CoachToolRegistry(tools + declining), ContextBuilder(CLOCK), world.user, { null }, world.coach)
+
+    val report = eval.run(ready(ToolProfile.FULL), listOf(EvalCase("remind me to drink more water", null)))
+
+    val result = report.results.single()
+    assertEquals(EvalRoute.APP, result.route)
+    assertTrue(result.right)
+    assertEquals("I can only remind you to train.", result.reply)
+    assertTrue(engine.sessions.isEmpty())
+  }
+
+  @Test
   fun `the model's first move is scored, and nothing it asks for is run`() = runTest {
     val cases =
       listOf(

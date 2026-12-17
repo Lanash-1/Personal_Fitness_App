@@ -53,6 +53,14 @@ interface CoachTool {
     get() = false
 
   /**
+   * What to tell the user if [said] plainly asks for something that sounds like this tool's
+   * work but that the app cannot do, such as a reminder to drink water. The app then says so
+   * itself: left to a model, the likeliest outcomes are the nearest thing the tool can do, or
+   * a promise nothing will keep. Null, the default, if it is not such a request.
+   */
+  fun declines(said: String): String? = null
+
+  /**
    * The arguments to run this tool with if [said] is a question that its result answers, such
    * as "how am I doing?" for the summary; null if it is not. The app then runs the tool before
    * the model sees the message and puts the result in front of it.
@@ -96,6 +104,12 @@ data class ToolOutcome(
   val account: String? = null,
   /** What [CoachTool.undo] needs to take this back. Null if nothing was saved, or it cannot be undone. */
   val receipt: String? = null,
+  /**
+   * For a result that is not [ok]: true if nothing went wrong, and the tool turned the call
+   * down because the user had not asked for it or a detail is still to be asked for. The chat
+   * does not show that as a failure; the reply is explanation enough.
+   */
+  val turnedDown: Boolean = false,
 ) {
   companion object {
     /**
@@ -104,7 +118,8 @@ data class ToolOutcome(
      * @param account the same refusal as it would be said to the user, for when the app tried
      *   this by itself and no model is to be trusted with rewording it.
      */
-    fun error(message: String, account: String? = null) = ToolOutcome(mapOf("error" to message), ok = false, account = account)
+    fun error(message: String, account: String? = null, turnedDown: Boolean = false) =
+      ToolOutcome(mapOf("error" to message), ok = false, account = account, turnedDown = turnedDown)
   }
 }
 
@@ -127,6 +142,9 @@ class CoachToolRegistry @Inject constructor(tools: Set<@JvmSuppressWildcards Coa
    */
   fun selfActing(profile: ToolProfile): List<CoachTool> =
     byName.values.filter { profile != ToolProfile.NONE && (it.profile <= profile || it.directForAnyModel) }.sortedBy { it.spec.name }
+
+  /** What to say to a request the app cannot carry out (see [CoachTool.declines]), or null if [said] is not one. */
+  fun declines(profile: ToolProfile, said: String): String? = selfActing(profile).firstNotNullOfOrNull { it.declines(said) }
 
   fun find(name: String): CoachTool? = byName[name]
 

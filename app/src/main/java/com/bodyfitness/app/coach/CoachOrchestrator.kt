@@ -150,7 +150,7 @@ constructor(
         try {
           val ready = engine.state.value as? EngineState.Ready ?: throw LlmException("The coach's model is not loaded.")
           // Tools that save are given the user's own words to check the model's arguments against.
-          val heard = Heard(text, recentTalk(userId) + text)
+          val heard = Heard(text, recentTalk(userId) + text, recentTalk(userId, ChatRole.USER) + text)
           // A plain statement of something to save is saved by the app itself, and the app's
           // own account of it is the reply: exact, and there at once. A small model asked to
           // word it would retype the numbers and get some of them wrong.
@@ -160,7 +160,9 @@ constructor(
           val small = ready.toolProfile == ToolProfile.LITE
           // A question about the user's own data is answered from the data: the app fetches
           // it rather than hoping the model decides to.
-          val known = if (attempt == null) lookUp(ready.toolProfile, text, heard, replyId) else null
+          // Something the app has no way of doing: it knows that for certain, and says so.
+          val cannot = if (attempt == null) registry.declines(ready.toolProfile, text) else null
+          val known = if (attempt == null && cannot == null) lookUp(ready.toolProfile, text, heard, replyId) else null
           // A small model garbles even numbers put in front of it ("6 h 45 min" came back as
           // "6 hours"), so with one the app's own wording of what it found is the answer.
           val own = known?.account?.takeIf { small }
@@ -172,10 +174,13 @@ constructor(
             // has been seen to answer "Saved" all the same.
             // A save that was turned down is marked as such. A change that was only going to
             // be proposed has failed at nothing: the explanation is enough.
-            if (attempt.tool.risk == ToolRisk.WRITE_LOW) {
+            // Neither has a save that only lacks a detail the refusal asks for.
+            if (attempt.tool.risk == ToolRisk.WRITE_LOW && !attempt.outcome.turnedDown) {
               updateReply(replyId) { it.copy(tools = it.tools + ToolActivity(attempt.tool.spec.name, attempt.tool.label, ToolActivity.Status.FAILED)) }
             }
             answerWithoutModel(text, refusal, replyId)
+          } else if (cannot != null) {
+            answerWithoutModel(text, cannot, replyId)
           } else if (own != null) {
             answerWithoutModel(text, own, replyId)
           } else {
@@ -191,6 +196,7 @@ constructor(
               turn = runTurn(active, SAVE_NUDGE, replyId, heard, ToolMode.REQUIRED)
             }
             if (turn.unfoundedSaveClaim(replyId)) notice = UNSAVED_NOTICE
+            else if (turn.unfoundedReminderClaim(replyId)) notice = NO_REMINDER_NOTICE
             stats = active.lastStats()
             trimContext(ready, active)
           }
@@ -310,7 +316,9 @@ constructor(
    * Runs [call] for the reply [replyId]: shown there while it runs and afterwards, and put on
    * record if it saved something.
    *
-   * @param quietFailure drop it from the reply if it fails, for calls the app made unasked
+   * A call the tool turned down (see [ToolOutcome.turnedDown]) is dropped from the reply again.
+   *
+   * @param quietFailure drop it from the reply if it fails too, for calls the app made unasked
    */
   private suspend fun perform(call: ToolCallRequest, heard: Heard, replyId: Long, quietFailure: Boolean = false): ToolOutcome {
     val label = registry.find(call.name)?.label ?: call.name
@@ -321,7 +329,7 @@ constructor(
       val index = message.tools.indexOfLast { it.name == call.name && it.status == ToolActivity.Status.RUNNING }
       when {
         index < 0 -> message
-        !outcome.ok && quietFailure -> message.copy(tools = message.tools.filterIndexed { at, _ -> at != index })
+        !outcome.ok && (quietFailure || outcome.turnedDown) -> message.copy(tools = message.tools.filterIndexed { at, _ -> at != index })
         else -> {
           val status = if (outcome.ok) ToolActivity.Status.DONE else ToolActivity.Status.FAILED
           message.copy(tools = message.tools.toMutableList().also { it[index] = it[index].copy(status = status, actionId = actionId) })
@@ -354,15 +362,20 @@ constructor(
     return if (preview.ok) ToolOutcome(mapOf("waiting_for_user" to true, "note" to WAITING_NOTE)) else preview
   }
 
-  /** How one exchange with the model ended. */
-  private class Turn(val cancelled: Boolean, val saved: Boolean)
+  /** How one exchange with the model ended. [turnedDown]: a save was, which the chat does not show. */
+  private class Turn(val cancelled: Boolean, val saved: Boolean, val turnedDown: Boolean)
 
   /** True if the reply says something was saved although no tool saved anything. */
   private fun Turn.unfoundedSaveClaim(replyId: Long): Boolean {
     if (cancelled || saved) return false
-    val text = _transcript.value.firstOrNull { it.id == replyId }?.text.orEmpty().replace('\u2019', '\'')
-    return SAVE_CLAIM.containsMatchIn(text)
+    return SAVE_CLAIM.containsMatchIn(replyText(replyId))
   }
+
+  /** True if the reply promises a reminder after the app turned it down. The chat shows no sign of that otherwise. */
+  private fun Turn.unfoundedReminderClaim(replyId: Long): Boolean =
+    !cancelled && !saved && turnedDown && REMINDER_CLAIM.containsMatchIn(replyText(replyId))
+
+  private fun replyText(replyId: Long): String = _transcript.value.firstOrNull { it.id == replyId }?.text.orEmpty().replace('\u2019', '\'')
 
   /** What came of the app acting on a message by itself. */
   private class Attempt(val tool: CoachTool, val outcome: ToolOutcome)
@@ -449,6 +462,7 @@ constructor(
     var events = session.send(userText, mode)
     var toolSteps = 0
     var saved = false
+    var turnedDown = false
     while (true) {
       val calls = mutableListOf<ToolCallRequest>()
       var cancelled = false
@@ -460,7 +474,7 @@ constructor(
           is LlmEvent.Done -> cancelled = event.cancelled
         }
       }
-      if (cancelled || calls.isEmpty()) return Turn(cancelled, saved)
+      if (cancelled || calls.isEmpty()) return Turn(cancelled, saved, turnedDown)
       if (toolSteps == MAX_TOOL_STEPS) {
         // A model stuck calling tools in a loop: stop feeding it rather than spin forever.
         throw LlmException("The coach got stuck working on that. Try asking in a simpler way.")
@@ -474,6 +488,7 @@ constructor(
           // having acted: the reply may speak of the change, and the card says where it stands.
           val outcome = if (risk == ToolRisk.WRITE_HIGH) propose(call, heard, replyId) else perform(call, heard, replyId)
           if (outcome.ok && risk != ToolRisk.READ) saved = true
+          if (outcome.turnedDown) turnedDown = true
           ToolResult(call.name, outcome.payload)
         }
       events = session.sendToolResults(results)
@@ -503,10 +518,10 @@ constructor(
     return opened
   }
 
-  /** The last few messages before [beforeId], from both sides, as plain text. */
-  private fun recentTalk(beforeId: Long): String =
+  /** The last few messages before [beforeId], from both sides or from [role] alone, as plain text. */
+  private fun recentTalk(beforeId: Long, role: ChatRole? = null): String =
     _transcript.value
-      .filter { it.id < beforeId && it.error == null }
+      .filter { it.id < beforeId && it.error == null && (role == null || it.role == role) }
       .takeLast(RECENT_MESSAGES)
       .joinToString("") { it.text.takeLast(RECENT_CHARS) + "\n" }
 
@@ -580,6 +595,18 @@ constructor(
 
     /** Shown under a reply that says something was saved when nothing was. */
     const val UNSAVED_NOTICE = "Nothing was saved. Say it again with the numbers, or enter it on its own screen."
+
+    /** Shown under a reply that promises a reminder the app did not set. */
+    const val NO_REMINDER_NOTICE = "No reminder was set. You can set one under Settings → Reminders."
+
+    /** Wording that promises a reminder: "I've set a reminder", "your reminder is set", "I'll remind you". An offer ("I can set") is not one. */
+    private val REMINDER_CLAIM =
+      Regex(
+        "\\b(?:i've|i have|i)\\s+(?:just\\s+|now\\s+)?set\\b[^.!?]*\\breminder\\b" +
+          "|\\breminder\\b[^.!?]*\\b(?:is|has been|was)\\s+(?:now\\s+)?set\\b" +
+          "|\\b(?:i'll|i will)\\s+(?:be sure to\\s+)?remind you\\b",
+        RegexOption.IGNORE_CASE,
+      )
 
     /** Sent on the user's behalf, unseen, when the model claimed a save without calling a tool. */
     const val SAVE_NUDGE = "Nothing has been saved yet, because you did not call a tool. Call the tool that saves what I just told you, using the details from my message."

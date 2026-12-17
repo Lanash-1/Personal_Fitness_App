@@ -174,6 +174,65 @@ class ReminderToolTest {
   }
 
   @Test
+  fun `asked plainly for a reminder the app does not have, it says so itself`() {
+    for (other in
+      listOf(
+        "remind me to drink more water",
+        "Remind me to take my vitamins at 9 pm.",
+        "can you remind me to weigh myself every morning?",
+        "set a reminder to stretch at 4 pm",
+        "please remind me every day to drink water",
+      )) {
+      assertEquals(other, "I can only set two reminders: one to train, and a daily check-in. For anything else, use your phone's clock or calendar app.", tool.declines(other))
+    }
+    for (notDeclined in
+      listOf(
+        "remind me to train", // one of the two: the coach asks what time
+        "remind me to go to the gym at 6 pm",
+        "remind me to check in at 9 pm",
+        "remind me to drink water and log 2 idli", // more to it than a reminder
+        "remind me what I ate at lunch",
+        "should I set a reminder to drink water?",
+        "I keep forgetting to drink water",
+      )) {
+      assertNull(notDeclined, tool.declines(notDeclined))
+    }
+  }
+
+  @Test
+  fun `a model that reaches for the nearest reminder is turned down, without that counting as a failure`() = runTest {
+    for (said in listOf("ping me at 9 pm to take my vitamins", "I need a nudge at 7 am to drink warm water", "remind me daily to take my vitamins at 9 pm")) {
+      val outcome = tool.execute(ToolArgs(mapOf("kind" to "check_in", "time" to "21:00"), Heard(said, said)))
+      assertFalse(said, outcome.ok)
+      assertTrue(said, outcome.turnedDown)
+      assertTrue(outcome.payload["error"].toString().startsWith("Not set: the user did not ask for this reminder."))
+    }
+    assertTrue(world.alarms.set.isEmpty())
+    assertFalse(world.reminders.get(ReminderKind.CHECK_IN).enabled)
+  }
+
+  @Test
+  fun `a time given after the user asked for a reminder sets it, but the coach's own words do not count as asking`() = runTest {
+    val answered = tool.execute(ToolArgs(mapOf("kind" to "workout", "time" to "18:00"), Heard("6 pm", "remind me to train\nWhat time should it come?\n6 pm", "remind me to train\n6 pm")))
+    assertTrue(answered.ok)
+
+    // The app had said it can do "one to train, and a daily check-in"; the user only gave a time.
+    val coachSaid = "remind me to drink water\nI can only set two reminders: one to train, and a daily check-in.\nok 10 am then"
+    val offered = tool.execute(ToolArgs(mapOf("kind" to "check_in", "time" to "10:00"), Heard("ok 10 am then", coachSaid, "remind me to drink water\nok 10 am then")))
+    assertFalse(offered.ok)
+    assertFalse(world.reminders.get(ReminderKind.CHECK_IN).enabled)
+
+    val moved = tool.execute(ToolArgs(mapOf("kind" to "workout", "time" to "07:00"), Heard("make it 7 am to be safe", "", "remind me to train at 6 pm\nmake it 7 am to be safe")))
+    assertTrue("'to be' names no task of its own", moved.ok)
+  }
+
+  @Test
+  fun `a reminder still waiting for its time is turned down, not failed`() = runTest {
+    assertTrue(tool.execute(args("workout", "18:30", said = "remind me to train")).turnedDown)
+    assertTrue(tool.execute(args("workout", "6", said = "remind me to train at 6")).turnedDown)
+  }
+
+  @Test
   fun `alarms are set again from what is stored`() = runTest {
     world.profiles.save(Fixtures.PROFILE) // trains 4 days a week, Tuesday among them
     tool.execute(args("workout", "18:30", said = "remind me to train at 6:30 pm"))

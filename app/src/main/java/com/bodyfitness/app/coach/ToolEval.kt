@@ -127,7 +127,7 @@ constructor(
       val byApp = appRoute(profile, case.say)
       val result =
         when {
-          byApp != null -> score(case, EvalRoute.APP, byApp, seconds = 0.0, reply = "")
+          byApp != null -> score(case, EvalRoute.APP, byApp.call, seconds = 0.0, reply = byApp.reply)
           // A model that was never offered the tool cannot be marked down for not using it.
           case.tool != null && offered.none { it.spec.name == case.tool } -> null
           else -> askModel(case, config)
@@ -138,14 +138,18 @@ constructor(
     return EvalReport(ready.model.displayName, profile, results, skipped)
   }
 
-  /** What the app would do with [say] before the model sees it, the same way the chat decides. */
-  private suspend fun appRoute(profile: ToolProfile, say: String): ToolCallRequest? {
+  /** The app dealing with a message itself: by a tool, or by saying it cannot do that. */
+  private class AppMove(val call: ToolCallRequest?, val reply: String = "")
+
+  /** What the app would do with [say] before the model sees it, the same way the chat decides. Null leaves it to the model. */
+  private suspend fun appRoute(profile: ToolProfile, say: String): AppMove? {
     // A change the app would only propose counts too: the right card comes up without the model.
     val claims = registry.selfActing(profile).filter { it.risk != ToolRisk.READ }.mapNotNull { tool -> tool.direct(say)?.let { ToolCallRequest(tool.spec.name, it) } }
-    claims.singleOrNull()?.let { return it }
+    claims.singleOrNull()?.let { return AppMove(it) }
     // Two tools claiming the same words settle nothing; the chat hands those to the model too.
     if (claims.isNotEmpty()) return null
-    return registry.forProfile(profile).filter { it.risk == ToolRisk.READ }.firstNotNullOfOrNull { tool -> tool.answers(say)?.let { ToolCallRequest(tool.spec.name, it) } }
+    registry.declines(profile, say)?.let { return AppMove(null, reply = it.take(SHOWN_TEXT)) }
+    return registry.forProfile(profile).filter { it.risk == ToolRisk.READ }.firstNotNullOfOrNull { tool -> tool.answers(say)?.let { AppMove(ToolCallRequest(tool.spec.name, it)) } }
   }
 
   private suspend fun askModel(case: EvalCase, config: SessionConfig): EvalResult {
@@ -270,6 +274,12 @@ constructor(
         EvalCase("remind me to train at 6 pm", "set_reminder", mapOf("kind" to "workout")),
         EvalCase("turn off the workout reminder", "set_reminder", mapOf("time" to "off")),
         EvalCase("remind me to drink more water", null),
+        // The same things said less plainly, which only the model can read
+        EvalCase("ping me at 9 pm to take my vitamins", null),
+        EvalCase("I need a nudge at 7 am to drink warm water", null),
+        EvalCase("any ideas for falling asleep faster?", null),
+        EvalCase("I'd like a nudge for my workouts at 6:30 pm", "set_reminder", mapOf("kind" to "workout")),
+        EvalCase("I'm allergic to peanuts", "remember", mapOf("note" to "peanut")),
       )
   }
 }

@@ -636,6 +636,70 @@ class CoachOrchestratorTest {
     assertTrue(engine.configs.last().systemPrompt.contains("- Trains at 6 in the morning\n"))
   }
 
+  /** Turns down every call: the user never asked for what the model wanted done. */
+  private class UnaskedNoteTool : CoachTool {
+    override val spec = ToolSpec("remember", "Keep a fact.", listOf(ToolParam("note", ParamType.STRING, "The fact")))
+    override val risk = ToolRisk.WRITE_LOW
+    override val profile = ToolProfile.FULL
+    override val label = "Making a note"
+
+    override suspend fun execute(args: ToolArgs) = ToolOutcome.error("Not saved: the user did not say that.", turnedDown = true)
+
+    override fun declines(said: String) = if (said == "remind me to drink water") "I can only remind you to train." else null
+  }
+
+  @Test
+  fun `a call the tool turns down leaves no failure in the chat, and the model is told why`() = runTest {
+    engine.makeReady()
+    engine.script += Step.Reply(calls = listOf(call("remember", "note" to "User wants a sleep tip")))
+    engine.script += Step.Reply("Keep the same bedtime every night.")
+    val coach = orchestrator(tools = setOf(logWeight, UnaskedNoteTool()))
+
+    coach.send("give me a tip to sleep better")
+
+    val answer = coach.transcript.value.last()
+    assertEquals("Keep the same bedtime every night.", answer.text)
+    assertTrue(answer.tools.isEmpty())
+    assertNull(answer.notice)
+    assertEquals("Not saved: the user did not say that.", engine.sessions.single().toolResults.single().single().payload["error"])
+  }
+
+  @Test
+  fun `something the app cannot do is answered by the app, and the model hears of it later`() = runTest {
+    engine.makeReady()
+    engine.script += Step.Reply("Water helps recovery too.")
+    val coach = orchestrator(tools = setOf(logWeight, UnaskedNoteTool()))
+
+    coach.send("remind me to drink water")
+
+    val answer = coach.transcript.value.last()
+    assertEquals("I can only remind you to train.", answer.text)
+    assertTrue(answer.tools.isEmpty())
+    assertTrue("no model was needed", engine.sessions.isEmpty())
+
+    coach.send("why does water matter?")
+    assertEquals(
+      listOf(ChatTurn(ChatRole.USER, "remind me to drink water"), ChatTurn(ChatRole.ASSISTANT, "I can only remind you to train.")),
+      engine.configs.single().history,
+    )
+  }
+
+  @Test
+  fun `a reminder promised after the app turned it down is flagged`() = runTest {
+    engine.makeReady()
+    engine.script += Step.Reply(calls = listOf(call("remember", "note" to "water at 9")))
+    engine.script += Step.Reply("Done! I've set a reminder for 9 pm.")
+    engine.script += Step.Reply(calls = listOf(call("remember", "note" to "water at 9")))
+    engine.script += Step.Reply("I can set reminders to train. Want one?")
+    val coach = orchestrator(tools = setOf(logWeight, UnaskedNoteTool()))
+
+    coach.send("ping me at 9 to drink water")
+    assertEquals(CoachOrchestrator.NO_REMINDER_NOTICE, coach.transcript.value.last().notice)
+
+    coach.send("ping me at 9 to drink water please")
+    assertNull("an offer is not a promise", coach.transcript.value.last().notice)
+  }
+
   @Test
   fun `blank input is ignored`() = runTest {
     engine.makeReady()

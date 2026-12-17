@@ -10,6 +10,7 @@ import com.bodyfitness.app.domain.Reminder
 import com.bodyfitness.app.domain.ReminderKind
 import com.bodyfitness.app.domain.ReminderSchedule
 import com.bodyfitness.app.domain.SaidTime
+import com.bodyfitness.app.llm.Heard
 import com.bodyfitness.app.llm.ParamType
 import com.bodyfitness.app.llm.ToolArgs
 import com.bodyfitness.app.llm.ToolParam
@@ -28,7 +29,9 @@ class SetReminderTool @Inject constructor(private val reminders: ReminderReposit
   override val spec =
     ToolSpec(
       name = "set_reminder",
-      description = "Turn one of the app's two reminders on at a time of day, or off: the reminder to train, or the daily check-in.",
+      description =
+        "Turn one of the app's two reminders on at a time of day, or off: the reminder to train, or the daily check-in. " +
+          "The app has no reminders for anything else, such as water or medicine.",
       parameters =
         listOf(
           ToolParam("kind", ParamType.STRING, "Which reminder", allowed = listOf("workout", "check_in")),
@@ -46,7 +49,11 @@ class SetReminderTool @Inject constructor(private val reminders: ReminderReposit
   override suspend fun execute(args: ToolArgs): ToolOutcome {
     val kind =
       KINDS[args.string("kind").orEmpty().lowercase().replace('-', '_').replace(' ', '_')]
-        ?: return ToolOutcome.error("kind must be workout or check_in.", account = "I can set two reminders: one to train, and a daily check-in. Which one do you mean?")
+        ?: return ToolOutcome.error(
+          "kind must be workout or check_in.",
+          account = "I can set two reminders: one to train, and a daily check-in. Which one do you mean?",
+          turnedDown = true,
+        )
     val asked = args.string("time").orEmpty().lowercase()
     val heard = args.heard?.userMessage
     val before = reminders.get(kind)
@@ -54,10 +61,11 @@ class SetReminderTool @Inject constructor(private val reminders: ReminderReposit
     val after =
       if (asked in OFF) {
         if (heard != null && !TURN_OFF.containsMatchIn(heard.lowercase())) {
-          return ToolOutcome.error("Not changed: the user did not ask to turn a reminder off.")
+          return ToolOutcome.error("Not changed: the user did not ask to turn a reminder off.", turnedDown = true)
         }
         before.copy(enabled = false)
       } else {
+        if (args.heard?.let { asksFor(kind, it) } == false) return ToolOutcome.error(NOT_OURS, account = ONLY_TWO, turnedDown = true)
         when (val time = timeFor(asked, heard)) {
           is Chosen.At -> before.copy(enabled = true, time = time.time)
           is Chosen.Refused -> return time.outcome
@@ -96,12 +104,7 @@ class SetReminderTool @Inject constructor(private val reminders: ReminderReposit
    * to set and are left to the conversation.
    */
   override suspend fun direct(said: String): Map<String, Any?>? {
-    var text = said.trim().lowercase().replace('’', '\'').replace(SPACES, " ").trimEnd('.', '!').trim()
-    if (text.endsWith("?")) {
-      if (!POLITE.containsMatchIn(text)) return null
-      text = text.trimEnd('?').trim()
-    }
-    if ('?' in text) return null
+    val text = request(said) ?: return null
     for (pattern in TURNING_OFF) {
       val match = pattern.matchEntire(text) ?: continue
       return mapOf("kind" to kindSaid(match.groupValues[1]), "time" to "off")
@@ -112,6 +115,36 @@ class SetReminderTool @Inject constructor(private val reminders: ReminderReposit
       return mapOf("kind" to kindSaid(match.groupValues[1]), "time" to match.groupValues[2].trim())
     }
     return null
+  }
+
+  /**
+   * "Remind me to drink more water": plainly a reminder, plainly neither of this app's two. Not
+   * "remind me to train", nor anything with more to it than the reminder, which the model reads.
+   */
+  override fun declines(said: String): String? {
+    val subject = SOMETHING_TO_DO.matchEntire(request(said) ?: return null)?.groupValues?.get(1) ?: return null
+    if (MORE_TO_IT.containsMatchIn(subject) || SUBJECTS.values.any { it.containsMatchIn(subject) }) return null
+    return ONLY_TWO
+  }
+
+  /** [said] in lower case without its closing punctuation, or null if it is a question rather than a request. */
+  private fun request(said: String): String? {
+    val text = said.trim().lowercase().replace('’', '\'').replace(SPACES, " ").trimEnd('.', '!').trim()
+    if (text.endsWith("?") && !POLITE.containsMatchIn(text)) return null
+    return text.trimEnd('?').trim().takeIf { '?' !in it }
+  }
+
+  /**
+   * True if the user means the reminder [kind]. A model asked for a reminder to take vitamins
+   * reaches for the nearest one there is, and the user would believe theirs had been set.
+   */
+  private fun asksFor(kind: ReminderKind, heard: Heard): Boolean {
+    val subject = SUBJECTS.getValue(kind)
+    val message = heard.userMessage.lowercase()
+    if (subject.containsMatchIn(message)) return true
+    // "At 6 pm then", about a reminder they were already talking of. Their words only: the
+    // coach's own mention of the two reminders is not the user asking for one.
+    return !NAMES_A_TASK.containsMatchIn(message) && subject.containsMatchIn(heard.fromUser.lowercase())
   }
 
   private sealed interface Chosen {
@@ -130,7 +163,7 @@ class SetReminderTool @Inject constructor(private val reminders: ReminderReposit
       return when (given) {
         is SaidTime.Exact -> Chosen.At(given.time)
         is SaidTime.Open -> Chosen.Refused(whichHalf(given))
-        null -> Chosen.Refused(ToolOutcome.error("time must be a time of day on a 24-hour clock, such as 18:30, or off.", account = WHAT_TIME))
+        null -> Chosen.Refused(ToolOutcome.error("time must be a time of day on a 24-hour clock, such as 18:30, or off.", account = WHAT_TIME, turnedDown = true))
       }
     }
     val said = ClockTime.mentioned(heard)
@@ -140,8 +173,8 @@ class SetReminderTool @Inject constructor(private val reminders: ReminderReposit
         if (given is SaidTime.Exact && theirs.allows(given.time)) Chosen.At(given.time) else Chosen.Refused(whichHalf(theirs))
       null ->
         Chosen.Refused(
-          if (said.isEmpty()) ToolOutcome.error("Not set: the user did not say a time. Ask them what time they want it.", account = WHAT_TIME)
-          else ToolOutcome.error("Not set: the user mentioned more than one time. Ask them which one.", account = "Which of those times should it be?")
+          if (said.isEmpty()) ToolOutcome.error("Not set: the user did not say a time. Ask them what time they want it.", account = WHAT_TIME, turnedDown = true)
+          else ToolOutcome.error("Not set: the user mentioned more than one time. Ask them which one.", account = "Which of those times should it be?", turnedDown = true)
         )
     }
   }
@@ -149,7 +182,11 @@ class SetReminderTool @Inject constructor(private val reminders: ReminderReposit
   private fun whichHalf(time: SaidTime.Open): ToolOutcome {
     val morning = ReminderSchedule.clock(time.morning)
     val evening = ReminderSchedule.clock(time.evening)
-    return ToolOutcome.error("Not set: it is not clear whether the user means $morning or $evening. Ask them.", account = "Do you mean $morning or $evening?")
+    return ToolOutcome.error(
+      "Not set: it is not clear whether the user means $morning or $evening. Ask them.",
+      account = "Do you mean $morning or $evening?",
+      turnedDown = true,
+    )
   }
 
   private fun account(reminder: Reminder): String {
@@ -181,6 +218,10 @@ class SetReminderTool @Inject constructor(private val reminders: ReminderReposit
     const val SECONDS_PER_MINUTE = 60
     const val MINUTES_PER_DAY = 24 * 60
     const val WHAT_TIME = "What time should it come? For example 6:30 pm."
+    const val ONLY_TWO = "I can only set two reminders: one to train, and a daily check-in. For anything else, use your phone's clock or calendar app."
+    const val NOT_OURS =
+      "Not set: the user did not ask for this reminder. The app has only two: workout, to train, and check_in, the daily look at their food and training. " +
+        "If they want to be reminded of anything else, tell them the app cannot do that and suggest their phone's clock or calendar app."
     val SPACES = Regex("\\s+")
     val POLITE = Regex("^(?:please )?(?:can|could|will|would) you\\b")
     val OFF = setOf("off", "none", "no", "never", "disable", "disabled", "stop", "cancel")
@@ -211,6 +252,23 @@ class SetReminderTool @Inject constructor(private val reminders: ReminderReposit
         Regex("${ASK}remind me to ($TRAINING|$CHECKING_IN)$OFTEN ((?:at|around) .+)"),
         Regex("$ASK(?:set|put|make|move|change|turn on|switch on)(?: up)? (?:a |an |the |my )?$REMINDER (?:for|at|to) (.+)"),
       )
+
+    /** Group 1: what they want to be reminded to do, and when if they said so. */
+    val SOMETHING_TO_DO = Regex("$ASK(?:remind me|(?:set|create|add)(?: up)? (?:a |an |me a )?(?:daily )?reminder)$OFTEN to (.+)")
+
+    /** Signs of a second request in the same message. */
+    val MORE_TO_IT = Regex("\\b(?:and|also|then|but)\\b|[,;.] ")
+
+    /** Words that show which of the two reminders is meant. */
+    val SUBJECTS =
+      mapOf(
+        ReminderKind.WORKOUT to Regex("\\b(?:train|training|trainings|work ?outs?|working out|exercis\\w*|gym|lift\\w*|run|running|jog\\w*|sessions?)\\b"),
+        ReminderKind.CHECK_IN to
+          Regex("\\b(?:check(?:ing)?[ -]?ins?|daily reminders?(?! to)|summary|recap|progress|how (?:i'm|im|i am|am i) doing)\\b"),
+      )
+
+    /** "... to take my vitamins", but not "... to 7 pm" or "I want it to come at 7". */
+    val NAMES_A_TASK = Regex("\\bto (?!(?:be|come|noon|midnight|the)\\b)[a-z]")
 
     /** Group 1: which reminder. */
     val TURNING_OFF =

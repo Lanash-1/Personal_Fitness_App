@@ -46,6 +46,23 @@ class RememberToolTest {
   }
 
   @Test
+  fun `a note nobody asked for is turned down quietly, a garbled one the user wanted is a failure`() = runTest {
+    // Asked for a tip, the model wrote itself a note.
+    val unasked = remember.execute(said("give me a tip to sleep better", "User asked for a sleep tip. I will provide general advice."))
+    assertFalse(unasked.ok)
+    assertTrue(unasked.turnedDown)
+    assertTrue(remember.execute(said("is 2 dosa too much for dinner?", "User wonders whether two dosa is too much?")).turnedDown)
+
+    // The user told it something and the note added to it: they should see that nothing was kept.
+    val padded = remember.execute(said("I'm vegetarian", "User is vegetarian and wants to lose ten kilograms by March"))
+    assertFalse(padded.ok)
+    assertFalse(padded.turnedDown)
+    val asked = remember.execute(said("can you note my knee is sore?", "User has a broken ankle"))
+    assertFalse(asked.turnedDown)
+    assertTrue(world.coach.notes().isEmpty())
+  }
+
+  @Test
   fun `what is not a fact about the user is not kept`() = runTest {
     assertFalse(remember.execute(ToolArgs(mapOf("note" to "ok"))).ok)
     assertFalse(remember.execute(ToolArgs(emptyMap())).ok)

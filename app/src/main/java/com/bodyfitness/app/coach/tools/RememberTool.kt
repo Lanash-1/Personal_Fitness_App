@@ -25,7 +25,7 @@ class RememberTool @Inject constructor(private val journal: CoachRepository) : C
       name = "remember",
       description =
         "Keep a lasting fact the user tells you about themselves, such as an injury, a food they avoid or when they can train, " +
-          "so that it is known in later conversations.",
+          "so that it is known in later conversations. Not for questions or requests for advice.",
       parameters = listOf(ToolParam("note", ParamType.STRING, "The fact in one short sentence, in the user's own words")),
     )
 
@@ -39,7 +39,9 @@ class RememberTool @Inject constructor(private val journal: CoachRepository) : C
   override suspend fun execute(args: ToolArgs): ToolOutcome {
     val note = tidy(args.string("note").orEmpty())
     if (note.split(' ').size < MIN_WORDS) return ToolOutcome.error("note is required: one short sentence about the user.")
-    if ('?' in note) return ToolOutcome.error("Not saved: that is a question, not a fact about the user.")
+    // A note nobody wanted is simply not made. One the user did want and did not get is a failure they should see.
+    val unasked = args.heard?.let { !toldSomething(it.userMessage) } ?: false
+    if ('?' in note) return ToolOutcome.error("Not saved: that is a question, not a fact about the user.", turnedDown = unasked)
     if (note.length > CoachRepository.MAX_NOTE_LENGTH) {
       return ToolOutcome.error(
         "Not saved: a note can be ${CoachRepository.MAX_NOTE_LENGTH} characters at most. Say it in one short sentence.",
@@ -48,7 +50,10 @@ class RememberTool @Inject constructor(private val journal: CoachRepository) : C
     }
     args.heard?.let { heard ->
       if (!inTheirWords(note, heard.recent)) {
-        return ToolOutcome.error("Not saved: the user did not say that. Only keep what the user has told you about themselves, in their words.")
+        return ToolOutcome.error(
+          "Not saved: the user did not say that. Only keep what the user has told you about themselves, in their words.",
+          turnedDown = unasked,
+        )
       }
     }
 
@@ -95,6 +100,13 @@ class RememberTool @Inject constructor(private val journal: CoachRepository) : C
     return mapOf("note" to note)
   }
 
+  /** True if [message] states something about the user or asks for it to be kept, rather than only asking a question. */
+  private fun toldSomething(message: String): Boolean {
+    val text = message.trim().replace('’', '\'')
+    if (KEEP_WORDS.containsMatchIn(text)) return true
+    return '?' !in text && !ASKING.containsMatchIn(text) && ABOUT_THEMSELVES.containsMatchIn(text)
+  }
+
   private fun tidy(raw: String): String =
     raw.replace(SPACES, " ").trim().trim('"', '\'', '“', '”').trim().trimEnd('.', '!').trim().replaceFirstChar { it.uppercase() }
 
@@ -128,6 +140,14 @@ class RememberTool @Inject constructor(private val journal: CoachRepository) : C
       )
     val FIRST_PERSON = Regex("^(?:i|i'm|im|i've|ive|i'd|i'll|my|we|our)\\b", RegexOption.IGNORE_CASE)
     val NOT_A_FACT = Regex("^(?:to|when|how|what|where|why|who|if|whether|time|me|it|this|that|of)\\b", RegexOption.IGNORE_CASE)
+
+    val KEEP_WORDS = Regex("\\b(?:remember|keep in mind|bear in mind|don't forget|do not forget|note)\\b", RegexOption.IGNORE_CASE)
+    val ASKING =
+      Regex(
+        "^(?:what|why|how|when|where|who|which|is|are|am|should|can|could|do|does|did|will|would|give|tell|show|explain|suggest|help)\\b",
+        RegexOption.IGNORE_CASE,
+      )
+    val ABOUT_THEMSELVES = Regex("\\b(?:i|im|ive|my|we|our)\\b", RegexOption.IGNORE_CASE)
 
     /** Words a model adds when it retells a fact, which say nothing about whether the fact is the user's. */
     val FILLER =

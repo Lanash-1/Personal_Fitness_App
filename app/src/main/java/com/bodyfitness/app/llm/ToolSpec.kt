@@ -81,8 +81,10 @@ enum class ParamType(val jsonType: String) {
  * @param userMessage the message from the user that the call answers.
  * @param recent that message together with the few before it, from both sides, for things the
  *   user is referring back to ("the chicken one").
+ * @param fromUser that message and the few before it from the user alone, for what only the
+ *   user's own words can settle.
  */
-data class Heard(val userMessage: String, val recent: String)
+data class Heard(val userMessage: String, val recent: String, val fromUser: String = userMessage)
 
 /**
  * Arguments of a tool call, read leniently. Small models routinely send `"60"` for a number,

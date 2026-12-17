@@ -25,6 +25,7 @@ class ModelStore
 constructor(
   @ApplicationContext private val context: Context,
   private val catalog: ModelCatalog,
+  private val hub: HubModelStore,
 ) {
   val modelsDir: File by lazy {
     val base = context.getExternalFilesDir(null) ?: context.filesDir
@@ -40,27 +41,34 @@ constructor(
   private val _installed = MutableStateFlow<List<InstalledModel>>(emptyList())
   val installed: StateFlow<List<InstalledModel>> = _installed.asStateFlow()
 
-  fun fileFor(model: CatalogModel): File = File(modelsDir, model.fileName)
+  fun fileFor(model: DownloadableModel): File = File(modelsDir, model.fileName)
 
   /** Where an unfinished download of [model] accumulates. */
-  fun partFileFor(model: CatalogModel): File = File(modelsDir, model.fileName + PART_SUFFIX)
+  fun partFileFor(model: DownloadableModel): File = File(modelsDir, model.fileName + PART_SUFFIX)
+
+  /** Model file names in use in the models folder, counting unfinished downloads and imports. */
+  fun takenFileNames(): Set<String> =
+    modelsDir.list().orEmpty().map { it.removeSuffix(PART_SUFFIX).removeSuffix(IMPORT_SUFFIX) }.toSet()
 
   fun freeBytes(): Long = modelsDir.usableSpace
 
   suspend fun refresh(): List<InstalledModel> =
     withContext(Dispatchers.IO) {
+      val fromHub = hub.all().associateBy { it.fileName }
       val found =
         modelsDir
           .listFiles { file -> file.isFile && file.name.endsWith(MODEL_SUFFIX) }
           .orEmpty()
           .map { file ->
             val entry = catalog.byFileName(file.name)
+            val hubModel = if (entry == null) fromHub[file.name] else null
             InstalledModel(
-              id = entry?.id ?: (InstalledModel.IMPORT_PREFIX + file.name),
-              displayName = entry?.name ?: file.name.removeSuffix(MODEL_SUFFIX),
+              id = entry?.id ?: hubModel?.id ?: (InstalledModel.IMPORT_PREFIX + file.name),
+              displayName = entry?.name ?: hubModel?.name ?: file.name.removeSuffix(MODEL_SUFFIX),
               file = file,
               sizeBytes = file.length(),
               catalog = entry,
+              hub = hubModel,
             )
           }
           .sortedBy { it.displayName.lowercase() }
@@ -74,9 +82,13 @@ constructor(
   suspend fun find(id: String): InstalledModel? =
     _installed.value.firstOrNull { it.id == id } ?: refresh().firstOrNull { it.id == id }
 
-  /** Deletes the model file; [refresh] then clears the runtime cache that belonged to it. */
+  /**
+   * Deletes the model file, and forgets where a Hugging Face model came from; [refresh] then
+   * clears the runtime cache that belonged to it.
+   */
   suspend fun delete(model: InstalledModel) {
     withContext(Dispatchers.IO) { model.file.delete() }
+    if (model.hub != null) hub.remove(model.id)
     refresh()
   }
 
@@ -92,6 +104,10 @@ constructor(
         val (name, total) = describe(uri)
         if (!name.endsWith(MODEL_SUFFIX)) {
           throw IOException("\"$name\" is not a $MODEL_SUFFIX model file")
+        }
+        // Replacing it would leave its download, its record and the coach's choice pointing at the wrong file.
+        hub.byFileName(name)?.let {
+          throw IOException("A model from Hugging Face (${it.repo}) already uses the name \"$name\". Delete it first, or rename your file.")
         }
         val target = File(modelsDir, name)
         val temp = File(modelsDir, name + IMPORT_SUFFIX)

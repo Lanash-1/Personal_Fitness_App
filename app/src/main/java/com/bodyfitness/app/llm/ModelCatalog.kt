@@ -16,23 +16,16 @@ data class CatalogSampler(val topK: Int, val topP: Double, val temperature: Doub
   fun toSettings() = SamplerSettings(topK = topK, topP = topP, temperature = temperature)
 }
 
-/** A model the app knows how to download. Entries live in `assets/models.json`. */
-@Serializable
-data class CatalogModel(
-  val id: String,
-  val name: String,
-  val summary: String,
-  val url: String,
-  val fileName: String,
-  val sizeBytes: Long,
-  val sha256: String,
-  val license: String,
-  /** Nominal device memory (as marketed: 4, 6, 8, 12 GB) this model needs to run comfortably. */
-  val minRamGb: Int,
-  val toolProfile: ToolProfile,
-  val maxTokens: Int? = null,
-  val sampler: CatalogSampler? = null,
-) {
+/** A model file the app can download and check: a catalog entry or a file from Hugging Face. */
+interface DownloadableModel {
+  val id: String
+  val name: String
+  val url: String
+  /** The file's name in the models folder. */
+  val fileName: String
+  val sizeBytes: Long
+  val sha256: String
+
   /**
    * Storage the model occupies once it has been used: the file itself plus the prepared copy of
    * its weights the runtime caches on first load, which is about the same size again.
@@ -41,23 +34,48 @@ data class CatalogModel(
     get() = sizeBytes * 2
 }
 
+/** A model the app knows how to download. Entries live in `assets/models.json`. */
+@Serializable
+data class CatalogModel(
+  override val id: String,
+  override val name: String,
+  val summary: String,
+  override val url: String,
+  override val fileName: String,
+  override val sizeBytes: Long,
+  override val sha256: String,
+  val license: String,
+  /** Nominal device memory (as marketed: 4, 6, 8, 12 GB) this model needs to run comfortably. */
+  val minRamGb: Int,
+  val toolProfile: ToolProfile,
+  val maxTokens: Int? = null,
+  val sampler: CatalogSampler? = null,
+) : DownloadableModel
+
 @Serializable
 private data class CatalogFile(val version: Int, val models: List<CatalogModel>)
 
-/** A model file present on this device: a catalog download or a file the user imported. */
+/**
+ * A model file present on this device: a catalog download, a file downloaded from Hugging Face, or
+ * a file the user imported.
+ */
 data class InstalledModel(
   val id: String,
   val displayName: String,
   val file: File,
   val sizeBytes: Long,
-  /** Null for imported files the catalog does not know. */
+  /** Null for files the catalog does not know. */
   val catalog: CatalogModel?,
+  /** Where a file downloaded from Hugging Face came from; null for the others. */
+  val hub: HubModel? = null,
 ) {
+  /** Models nobody has checked with the coach get the basic tools at most. */
   val toolProfile: ToolProfile
     get() = catalog?.toolProfile ?: ToolProfile.LITE
 
   companion object {
     const val IMPORT_PREFIX = "import:"
+    const val HUB_PREFIX = "hf:"
   }
 }
 

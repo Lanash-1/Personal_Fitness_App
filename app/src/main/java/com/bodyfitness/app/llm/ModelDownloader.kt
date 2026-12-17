@@ -14,7 +14,9 @@ import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 
 sealed interface DownloadState {
@@ -39,7 +41,7 @@ class ModelDownloader @Inject constructor(@ApplicationContext private val contex
    * @param replace restart the job even if one is queued or running, so changed network rules
    *   apply. Nothing is lost: the new job resumes from the partial file.
    */
-  fun start(model: CatalogModel, wifiOnly: Boolean, replace: Boolean = false) {
+  fun start(model: DownloadableModel, wifiOnly: Boolean, replace: Boolean = false) {
     val request =
       OneTimeWorkRequestBuilder<ModelDownloadWorker>()
         .setInputData(workDataOf(ModelDownloadWorker.KEY_MODEL_ID to model.id))
@@ -64,6 +66,11 @@ class ModelDownloader @Inject constructor(@ApplicationContext private val contex
       .getWorkInfosForUniqueWorkFlow(workName(modelId))
       .map { infos -> infos.lastOrNull().toDownloadState() }
       .distinctUntilChanged()
+
+  /** The state of each download in [modelIds], by id. */
+  fun observeAll(modelIds: List<String>): Flow<Map<String, DownloadState>> =
+    if (modelIds.isEmpty()) flowOf(emptyMap())
+    else combine(modelIds.map { id -> observe(id).map { id to it } }) { it.toMap() }
 
   private fun WorkInfo?.toDownloadState(): DownloadState =
     when (this?.state) {

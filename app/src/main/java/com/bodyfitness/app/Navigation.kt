@@ -23,6 +23,7 @@ import com.bodyfitness.app.feature.bench.EvalScreen
 import com.bodyfitness.app.feature.history.HistoryScreen
 import com.bodyfitness.app.feature.main.AppViewModel
 import com.bodyfitness.app.feature.main.MainScreen
+import com.bodyfitness.app.feature.models.HubScreen
 import com.bodyfitness.app.feature.models.ModelsScreen
 import com.bodyfitness.app.feature.notes.NotesScreen
 import com.bodyfitness.app.feature.onboarding.OnboardingScreen
@@ -46,6 +47,8 @@ import java.time.LocalDate
 @Serializable data object ProfileKey : NavKey
 
 @Serializable data object ModelsKey : NavKey
+
+@Serializable data object HubKey : NavKey
 
 @Serializable data object BenchKey : NavKey
 
@@ -160,7 +163,15 @@ private fun AppNavigation(requestedSection: String?, onSectionShown: () -> Unit)
         entry<RemindersKey> { RemindersScreen(onBack = back) }
         entry<BackupKey> { BackupScreen(onBack = back) }
         entry<ProfileKey> { ProfileScreen(onBack = back) }
-        entry<ModelsKey> { ModelsScreen(onBack = back, onOpenBench = { backStack.add(BenchKey) }, onOpenEval = { backStack.add(EvalKey) }) }
+        entry<ModelsKey> {
+          ModelsScreen(
+            onBack = back,
+            onOpenHub = { backStack.add(HubKey) },
+            onOpenBench = { backStack.add(BenchKey) },
+            onOpenEval = { backStack.add(EvalKey) },
+          )
+        }
+        entry<HubKey> { HubScreen(onBack = back) }
         entry<BenchKey> { BenchScreen(onBack = back) }
         entry<EvalKey> { EvalScreen(onBack = back) }
       },

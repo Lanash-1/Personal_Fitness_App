@@ -21,6 +21,7 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -38,6 +39,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -64,33 +66,20 @@ import com.bodyfitness.app.llm.DownloadState
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ModelsScreen(onBack: () -> Unit, onOpenBench: () -> Unit, onOpenEval: () -> Unit, viewModel: ModelsViewModel = hiltViewModel()) {
+fun ModelsScreen(
+  onBack: () -> Unit,
+  onOpenHub: () -> Unit,
+  onOpenBench: () -> Unit,
+  onOpenEval: () -> Unit,
+  viewModel: ModelsViewModel = hiltViewModel(),
+) {
   val state by viewModel.uiState.collectAsStateWithLifecycle()
-  val context = LocalContext.current
   val snackbar = remember { SnackbarHostState() }
-  var pendingDownload by remember { mutableStateOf<String?>(null) }
   var confirmDelete by remember { mutableStateOf<ModelRow?>(null) }
 
-  // The download runs whether or not notifications are allowed; they only show its progress.
-  val notificationPermission =
-    rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
-      pendingDownload?.let(viewModel::download)
-      pendingDownload = null
-    }
+  val startDownload = rememberDownloadStarter(viewModel::download)
   val filePicker =
     rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(viewModel::import) }
-
-  fun startDownload(id: String) {
-    val needsPermission =
-      Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-    if (needsPermission) {
-      pendingDownload = id
-      notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-    } else {
-      viewModel.download(id)
-    }
-  }
 
   LaunchedEffect(state.notice) {
     state.notice?.let {
@@ -132,8 +121,12 @@ fun ModelsScreen(onBack: () -> Unit, onOpenBench: () -> Unit, onOpenEval: () -> 
           onCancel = { viewModel.cancelDownload(row.id) },
           onUse = { viewModel.use(row.id) },
           onDelete = { confirmDelete = row },
+          // A Hugging Face model that never finished downloading can be taken off the list.
+          onRemove = if (row.source == ModelSource.HUGGING_FACE) ({ viewModel.cancelDownload(row.id) }) else null,
         )
       }
+
+      item { HubCard(onOpenHub) }
 
       item {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -195,10 +188,54 @@ fun ModelsScreen(onBack: () -> Unit, onOpenBench: () -> Unit, onOpenEval: () -> 
       mascot = MascotMood.WORRIED,
     ) {
       Text(
-        if (row.inCatalog) "This frees up to ${formatBytes(row.storageBytes)}. You can download it again later."
+        if (row.source != ModelSource.IMPORTED) "This frees up to ${formatBytes(row.storageBytes)}. You can download it again later."
         else "This frees up to ${formatBytes(row.storageBytes)}. You will need the original file to bring it back.",
         style = MaterialTheme.typography.bodyMedium,
       )
+    }
+  }
+}
+
+/** Leads to the Hugging Face screen. */
+@Composable
+private fun HubCard(onOpen: () -> Unit) {
+  val colors = Brand.colors
+  ChunkyCard(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+      IconBadge(Icons.Filled.Search, colors.sky)
+      Text("More models from Hugging Face", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+    }
+    Text(
+      "Browse other models in the format this app runs, or paste a link to one. They are not tested with the coach.",
+      style = MaterialTheme.typography.bodyMedium,
+    )
+    ChunkyButton("Browse Hugging Face", onOpen, Modifier.fillMaxWidth(), accent = colors.sky, style = ChunkyStyle.OUTLINE, compact = true)
+  }
+}
+
+/**
+ * Returns a function that starts a download, first asking for permission to show notifications
+ * where Android requires it. The download runs either way; notifications only show its progress.
+ */
+@Composable
+internal fun <T : Any> rememberDownloadStarter(start: (T) -> Unit): (T) -> Unit {
+  val context = LocalContext.current
+  val currentStart by rememberUpdatedState(start)
+  var pending by remember { mutableStateOf<T?>(null) }
+  val permission =
+    rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+      pending?.let(currentStart)
+      pending = null
+    }
+  return { item ->
+    val needsPermission =
+      Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+    if (needsPermission) {
+      pending = item
+      permission.launch(Manifest.permission.POST_NOTIFICATIONS)
+    } else {
+      currentStart(item)
     }
   }
 }
@@ -211,6 +248,7 @@ private fun ModelCard(
   onCancel: () -> Unit,
   onUse: () -> Unit,
   onDelete: () -> Unit,
+  onRemove: (() -> Unit)?,
 ) {
   val colors = Brand.colors
   ChunkyCard(
@@ -220,13 +258,19 @@ private fun ModelCard(
     verticalArrangement = Arrangement.spacedBy(8.dp),
   ) {
       Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        IconBadge(AppIcons.Kettlebell, if (row.active) colors.mint else colors.grape, filled = row.active)
+        val badge = when {
+          row.active -> colors.mint
+          row.source == ModelSource.HUGGING_FACE -> colors.sky
+          else -> colors.grape
+        }
+        IconBadge(AppIcons.Kettlebell, badge, filled = row.active)
         Text(row.name, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
       }
       when {
         row.active -> Pill("In use", colors.mint, filled = true)
         row.recommended -> Pill("Recommended", colors.sun, filled = true)
         row.tooHeavy -> Pill("Too large for this phone", colors.berry)
+        row.source == ModelSource.HUGGING_FACE -> Pill("Not tested", colors.sky)
       }
       row.summary?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
       Text(
@@ -249,7 +293,10 @@ private fun ModelCard(
           }
         else ->
           when (val download = row.download) {
-            DownloadState.Idle -> ChunkyButton("Download", onDownload, Modifier.fillMaxWidth(), accent = colors.grape, compact = true)
+            DownloadState.Idle -> {
+              ChunkyButton("Download", onDownload, Modifier.fillMaxWidth(), accent = colors.grape, compact = true)
+              onRemove?.let { TextButton(onClick = it) { Text("Remove from the list") } }
+            }
             DownloadState.Waiting ->
               DownloadProgress(
                 label = if (wifiOnly) "Waiting for Wi-Fi…" else "Waiting for a connection…",
@@ -267,6 +314,7 @@ private fun ModelCard(
             is DownloadState.Failed -> {
               Text(download.message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
               ChunkyButton("Try again", onDownload, Modifier.fillMaxWidth(), accent = colors.grape, compact = true)
+              onRemove?.let { TextButton(onClick = it) { Text("Remove from the list") } }
             }
           }
       }
@@ -274,7 +322,7 @@ private fun ModelCard(
 }
 
 @Composable
-private fun DownloadProgress(label: String, fraction: Float?, onCancel: () -> Unit) {
+internal fun DownloadProgress(label: String, fraction: Float?, onCancel: () -> Unit) {
   Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
     if (fraction != null) {
       ChunkyBar(fraction.coerceIn(0f, 1f), color = Brand.colors.grape.fill, delayMillis = 0)

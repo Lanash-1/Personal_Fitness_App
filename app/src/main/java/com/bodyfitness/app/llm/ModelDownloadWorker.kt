@@ -30,9 +30,9 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 /**
- * Downloads one catalog model. Resumable: bytes accumulate in a `.part` file and a retry continues
- * from where the last attempt stopped. The file only becomes a usable model after its SHA-256
- * matches the catalog.
+ * Downloads one model: a catalog entry or a file chosen on Hugging Face. Resumable: bytes
+ * accumulate in a `.part` file and a retry continues from where the last attempt stopped. The file
+ * only becomes a usable model after its SHA-256 matches the catalog or the one Hugging Face published.
  */
 @HiltWorker
 class ModelDownloadWorker
@@ -40,13 +40,13 @@ class ModelDownloadWorker
 constructor(
   @Assisted appContext: Context,
   @Assisted params: WorkerParameters,
-  private val catalog: ModelCatalog,
+  private val sources: ModelSources,
   private val store: ModelStore,
   private val settings: SettingsStore,
 ) : CoroutineWorker(appContext, params) {
 
   override suspend fun doWork(): Result {
-    val model = inputData.getString(KEY_MODEL_ID)?.let(catalog::byId) ?: return failure("Unknown model")
+    val model = inputData.getString(KEY_MODEL_ID)?.let { sources.find(it) } ?: return failure("Unknown model")
     val target = store.fileFor(model)
     val part = store.partFileFor(model)
 
@@ -78,7 +78,7 @@ constructor(
     }
   }
 
-  private suspend fun finish(model: CatalogModel): Result {
+  private suspend fun finish(model: DownloadableModel): Result {
     store.refresh()
     // First model on the device becomes the coach's model without an extra tap.
     if (settings.current().activeModelId == null) settings.setActiveModel(model.id)
@@ -87,7 +87,7 @@ constructor(
 
   private fun failure(message: String): Result = Result.failure(workDataOf(KEY_ERROR to message))
 
-  private suspend fun download(model: CatalogModel, part: File) =
+  private suspend fun download(model: DownloadableModel, part: File) =
     withContext(Dispatchers.IO) {
       var have = if (part.exists()) part.length() else 0L
       if (have > model.sizeBytes) {
@@ -166,7 +166,7 @@ constructor(
     workDataOf(KEY_BYTES to bytes, KEY_TOTAL to total, KEY_VERIFYING to verifying)
 
   /** Keeps the download alive while the app is in the background. */
-  private suspend fun goForeground(model: CatalogModel, bytes: Long, verifying: Boolean) {
+  private suspend fun goForeground(model: DownloadableModel, bytes: Long, verifying: Boolean) {
     val manager = NotificationManagerCompat.from(applicationContext)
     manager.createNotificationChannel(
       NotificationChannelCompat.Builder(CHANNEL_ID, NotificationManagerCompat.IMPORTANCE_LOW)

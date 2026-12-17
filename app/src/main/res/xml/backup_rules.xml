@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Used on Android 11 and lower. Model files are multi-gigabyte and re-downloadable. -->
+<full-backup-content>
+    <exclude domain="external" path="models/" />
+    <exclude domain="file" path="models/" />
+</full-backup-content>

@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "models": [
+    {
+      "id": "gemma-4-e2b",
+      "name": "Gemma 4 E2B",
+      "summary": "Best all-round coach for most phones. Understands longer requests and uses the app's tools reliably.",
+      "url": "https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/ee5aff3ceb300961612fa38b314dd4ff8dfabea0/gemma-4-E2B-it.litertlm",
+      "fileName": "gemma-4-E2B-it.litertlm",
+      "sizeBytes": 2481831936,
+      "sha256": "3bbd6af6e175fec302cf1a0ebbbf13a0dd15a446215e20abec980042d9f27415",
+      "license": "Apache-2.0",
+      "minRamGb": 6,
+      "toolProfile": "FULL",
+      "maxTokens": 4096,
+      "sampler": { "topK": 40, "topP": 0.95, "temperature": 0.6 }
+    },
+    {
+      "id": "qwen3-0.6b",
+      "name": "Qwen3 0.6B",
+      "summary": "Small and fast. For phones with 4 GB of memory or less, or when the larger model is too slow. Handles simple logging; advice is basic.",
+      "url": "https://huggingface.co/litert-community/Qwen3-0.6B/resolve/8d42ab5f1db14cad987fac57aeb17d070f9e180d/Qwen3-0.6B_dynamic_wi4b32_afp32.litertlm",
+      "fileName": "Qwen3-0.6B_dynamic_wi4b32_afp32.litertlm",
+      "sizeBytes": 343490560,
+      "sha256": "bf1aba9ce8d963124407353c6aa4cbf72eba78db21ae133de983eac672ce83e0",
+      "license": "Apache-2.0",
+      "minRamGb": 3,
+      "toolProfile": "LITE",
+      "maxTokens": 4096,
+      "sampler": { "topK": 20, "topP": 0.8, "temperature": 0.7 }
+    },
+    {
+      "id": "gemma-4-e4b",
+      "name": "Gemma 4 E4B",
+      "summary": "Highest quality answers. Needs a phone with 12 GB of memory or more.",
+      "url": "https://huggingface.co/litert-community/gemma-4-E4B-it-litert-lm/resolve/80a37bb066c198b9464c839124b8541c33d5463f/gemma-4-E4B-it.litertlm",
+      "fileName": "gemma-4-E4B-it.litertlm",
+      "sizeBytes": 3486040064,
+      "sha256": "5fe10535721076d52470ace26f54952b1648fbbaf5e56f707e5432a74dc5bd1d",
+      "license": "Apache-2.0",
+      "minRamGb": 12,
+      "toolProfile": "FULL",
+      "maxTokens": 4096,
+      "sampler": { "topK": 40, "topP": 0.95, "temperature": 0.6 }
+    }
+  ]
+}

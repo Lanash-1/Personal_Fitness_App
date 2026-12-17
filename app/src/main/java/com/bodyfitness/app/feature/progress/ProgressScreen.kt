@@ -5,6 +5,21 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.semantics.semantics
+import com.bodyfitness.app.feature.common.AppIcons
+import com.bodyfitness.app.theme.Brand
+import com.bodyfitness.app.theme.ButtonLabel
+import com.bodyfitness.app.ui.ChunkyButton
+import com.bodyfitness.app.ui.ChunkyCard
+import com.bodyfitness.app.ui.ChunkyStyle
+import com.bodyfitness.app.ui.IconBadge
+import com.bodyfitness.app.ui.SectionLabel
+import com.bodyfitness.app.ui.SelectChip
+import com.bodyfitness.app.ui.enter
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -17,11 +32,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -84,13 +95,13 @@ fun ProgressScreen(
 
   Scaffold(topBar = { TopAppBar(title = { Text("Progress") }) }) { padding ->
     Column(
-      Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),
-      verticalArrangement = Arrangement.spacedBy(12.dp),
+      Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(top = 4.dp, bottom = 24.dp),
+      verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
       if (state.loading) return@Column
-      WeightCard(state, onLog = { loggingWeight = true }, onOpenHistory = { onOpenMetric(MetricType.WEIGHT_KG) })
-      MeasurementsCard(state.metrics, onOpenMetric)
-      ActivityCard(state, onOpenHealth, onOpenProfile)
+      WeightCard(state, onLog = { loggingWeight = true }, onOpenHistory = { onOpenMetric(MetricType.WEIGHT_KG) }, Modifier.enter(0))
+      MeasurementsCard(state.metrics, onOpenMetric, Modifier.enter(1))
+      ActivityCard(state, onOpenHealth, onOpenProfile, Modifier.enter(2))
     }
   }
 
@@ -113,18 +124,19 @@ fun ProgressScreen(
 }
 
 @Composable
-private fun WeightCard(state: ProgressUiState, onLog: () -> Unit, onOpenHistory: () -> Unit) {
+private fun WeightCard(state: ProgressUiState, onLog: () -> Unit, onOpenHistory: () -> Unit, modifier: Modifier = Modifier) {
   var range by rememberSaveable { mutableStateOf(Range.QUARTER) }
   var selected by remember { mutableStateOf<LocalDate?>(null) }
   val all = state.trend.points
   val from = range.days?.let { state.today.minusDays(it) }
   val shown = remember(all, from) { if (from == null) all else all.filter { !it.date.isBefore(from) } }
 
-  Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
-    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-      Row(verticalAlignment = Alignment.CenterVertically) {
+  val sky = Brand.colors.sky
+  ChunkyCard(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        IconBadge(AppIcons.Scale, sky)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-          Text("Weight", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+          SectionLabel("Weight")
           val current = state.trend.current
           val last = state.lastWeighIn
           if (current == null || last == null) {
@@ -138,7 +150,7 @@ private fun WeightCard(state: ProgressUiState, onLog: () -> Unit, onOpenHistory:
             )
           }
         }
-        FilledTonalButton(onClick = onLog) { Text("Log weight") }
+        ChunkyButton("Log", onLog, accent = sky, style = ChunkyStyle.SOFT, compact = true)
       }
 
       Text(
@@ -153,15 +165,17 @@ private fun WeightCard(state: ProgressUiState, onLog: () -> Unit, onOpenHistory:
       )
 
       if (all.size >= 2) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
           for (option in Range.entries) {
-            FilterChip(
+            SelectChip(
+              option.label,
               selected = range == option,
               onClick = {
                 range = option
                 selected = null
               },
-              label = { Text(option.label) },
+              modifier = Modifier.weight(1f),
+              accent = sky,
             )
           }
         }
@@ -183,9 +197,10 @@ private fun WeightCard(state: ProgressUiState, onLog: () -> Unit, onOpenHistory:
         }
       }
       if (all.isNotEmpty()) {
-        TextButton(onClick = onOpenHistory, modifier = Modifier.align(Alignment.End)) { Text(if (all.size == 1) "1 weigh-in" else "All ${all.size} weigh-ins") }
+        TextButton(onClick = onOpenHistory, modifier = Modifier.align(Alignment.End)) {
+          Text((if (all.size == 1) "1 weigh-in" else "All ${all.size} weigh-ins").uppercase(), style = ButtonLabel, color = sky.text)
+        }
       }
-    }
   }
 }
 
@@ -230,23 +245,20 @@ private fun LineKey(color: Color, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun MeasurementsCard(metrics: List<MetricRow>, onOpen: (MetricType) -> Unit) {
-  Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
-    Column(Modifier.padding(vertical = 16.dp)) {
-      Text(
-        "Measurements",
-        style = MaterialTheme.typography.titleSmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(horizontal = 16.dp),
-      )
+private fun MeasurementsCard(metrics: List<MetricRow>, onOpen: (MetricType) -> Unit, modifier: Modifier = Modifier) {
+  ChunkyCard(modifier.fillMaxWidth(), contentPadding = PaddingValues(vertical = 16.dp)) {
+      Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        IconBadge(AppIcons.Ruler, Brand.colors.grape)
+        SectionLabel("Measurements")
+      }
       Text(
         "The scale cannot tell fat from muscle. A tape can: a shrinking waist at a steady weight is progress.",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp),
+        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 8.dp),
       )
       metrics.forEachIndexed { index, row ->
-        if (index > 0) HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+        if (index > 0) HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = Brand.colors.cardBorder, thickness = 2.dp)
         Row(
           Modifier.fillMaxWidth().clickable(role = Role.Button) { onOpen(row.type) }.padding(horizontal = 16.dp, vertical = 12.dp),
           verticalAlignment = Alignment.CenterVertically,
@@ -269,16 +281,17 @@ private fun MeasurementsCard(metrics: List<MetricRow>, onOpen: (MetricType) -> U
           Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
       }
-    }
   }
 }
 
 @Composable
-private fun ActivityCard(state: ProgressUiState, onOpenHealth: () -> Unit, onOpenProfile: () -> Unit) {
+private fun ActivityCard(state: ProgressUiState, onOpenHealth: () -> Unit, onOpenProfile: () -> Unit, modifier: Modifier = Modifier) {
   if (state.health == HealthStatus.UNKNOWN) return
-  Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
-    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-      Text("Activity", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+  ChunkyCard(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        IconBadge(AppIcons.Steps, Brand.colors.mint)
+        SectionLabel("Activity")
+      }
       when (state.health) {
         HealthStatus.UNAVAILABLE ->
           Text("Steps and sleep come from Health Connect, which this phone does not have.", style = MaterialTheme.typography.bodyMedium)
@@ -290,11 +303,10 @@ private fun ActivityCard(state: ProgressUiState, onOpenHealth: () -> Unit, onOpe
               "It is read on this phone and stays on it.",
             style = MaterialTheme.typography.bodyMedium,
           )
-          FilledTonalButton(onClick = onOpenHealth) { Text("Connect") }
+          ChunkyButton("Connect", onOpenHealth, accent = Brand.colors.mint, style = ChunkyStyle.SOFT, compact = true)
         }
         else -> ConnectedActivity(state, onOpenHealth, onOpenProfile)
       }
-    }
   }
 }
 
@@ -320,9 +332,11 @@ private fun ConnectedActivity(state: ProgressUiState, onOpenHealth: () -> Unit, 
     )
   }
   for (pair in tiles.chunked(2)) {
-    Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+    Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
       for ((label, value, detail) in pair) {
-        Column(Modifier.weight(1f)) {
+        Column(
+          Modifier.weight(1f).background(Brand.colors.track.copy(alpha = 0.5f), RoundedCornerShape(16.dp)).padding(12.dp).semantics(mergeDescendants = true) {},
+        ) {
           Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
           Text(value, style = MaterialTheme.typography.titleLarge)
           detail?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
@@ -358,14 +372,14 @@ private fun ConnectedActivity(state: ProgressUiState, onOpenHealth: () -> Unit, 
   val current = state.profileLevel
   val steps = activity?.stepsDaily
   if (suggested != null && current != null && steps != null) {
-    HorizontalDivider()
+    HorizontalDivider(color = Brand.colors.cardBorder, thickness = 2.dp)
     Text(
       "You walk about ${formatCount(steps / 100 * 100L)} steps a day, which is \"${suggested.title}\". Your profile says \"${current.title}\", " +
         "and your calorie target is worked out from that. " +
         if (suggested > current) "You may be eating less than you need." else "You may be eating more than you need.",
       style = MaterialTheme.typography.bodyMedium,
     )
-    TextButton(onClick = onOpenProfile) { Text("Review profile") }
+    ChunkyButton("Review profile", onOpenProfile, accent = Brand.colors.ember, style = ChunkyStyle.SOFT, compact = true)
   }
 
   Row(verticalAlignment = Alignment.CenterVertically) {

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Kept in step with the Compose theme's background colours. -->
+    <color name="window_background">#FFFBF7</color>
+    <color name="splash_background">#F2661E</color>
+</resources>

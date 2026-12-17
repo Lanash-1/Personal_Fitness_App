@@ -33,7 +33,10 @@ import androidx.glance.layout.padding
 import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
+import androidx.glance.material3.ColorProviders
 import com.bodyfitness.app.core.LaunchRequests
+import com.bodyfitness.app.theme.DarkScheme
+import com.bodyfitness.app.theme.LightScheme
 import com.bodyfitness.app.data.TodayOverview
 import com.bodyfitness.app.data.TodayOverviewSource
 import com.bodyfitness.app.data.TodayTrainingLine
@@ -64,7 +67,8 @@ class TodayWidget : GlanceAppWidget() {
     val changes = app.database().invalidationTracker.createFlow(*WidgetTables.ALL, emitInitialState = false).map { source.now() }
     provideContent {
       val day by remember { changes }.collectAsState(initial = first)
-      GlanceTheme { TodayWidgetContent(day) }
+      // The app's own colours rather than the wallpaper's, so the widget looks like the app.
+      GlanceTheme(colors = ColorProviders(light = LightScheme, dark = DarkScheme)) { TodayWidgetContent(day) }
     }
   }
 }
@@ -118,19 +122,19 @@ private fun TodayWidgetContent(day: TodayOverview) {
     modifier =
       GlanceModifier.fillMaxSize()
         .appWidgetBackground()
-        .background(GlanceTheme.colors.widgetBackground)
-        .cornerRadius(20.dp)
+        .background(GlanceTheme.colors.background)
+        .cornerRadius(24.dp)
         .padding(14.dp)
         .clickable(actionStartActivity(LaunchRequests.intent(context, LaunchRequests.SECTION_TODAY)))
   ) {
-    Text("Today", style = quiet, maxLines = 1)
+    Text("TODAY", style = TextStyle(color = GlanceTheme.colors.primary, fontSize = 12.sp, fontWeight = FontWeight.Bold), maxLines = 1)
     Spacer(GlanceModifier.height(2.dp))
     Text(text.headline, style = TextStyle(color = GlanceTheme.colors.onSurface, fontSize = 18.sp, fontWeight = FontWeight.Bold), maxLines = 2)
     text.progress?.let {
       Spacer(GlanceModifier.height(6.dp))
       LinearProgressIndicator(
         progress = it,
-        modifier = GlanceModifier.fillMaxWidth().height(6.dp),
+        modifier = GlanceModifier.fillMaxWidth().height(8.dp).cornerRadius(4.dp),
         color = GlanceTheme.colors.primary,
         backgroundColor = GlanceTheme.colors.surfaceVariant,
       )

@@ -1,6 +1,40 @@
 package com.bodyfitness.app.feature.coach
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.contentDescription
+import com.bodyfitness.app.feature.common.AppIcons
+import com.bodyfitness.app.theme.Accent
+import com.bodyfitness.app.theme.Brand
+import com.bodyfitness.app.theme.ButtonLabel
+import com.bodyfitness.app.ui.AccentCard
+import com.bodyfitness.app.ui.ChunkyButton
+import com.bodyfitness.app.ui.ChunkyCard
+import com.bodyfitness.app.ui.ChunkyDialog
+import com.bodyfitness.app.ui.ChunkyIconButton
+import com.bodyfitness.app.ui.ChunkyStyle
+import com.bodyfitness.app.ui.IconBadge
+import com.bodyfitness.app.ui.Mascot
+import com.bodyfitness.app.ui.MascotMood
+import com.bodyfitness.app.ui.SectionLabel
+import com.bodyfitness.app.ui.enter
+import com.bodyfitness.app.ui.popIn
+import com.bodyfitness.app.ui.pulse
+import kotlin.math.PI
+import kotlin.math.sin
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -28,18 +62,13 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -61,8 +90,6 @@ import android.Manifest
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
@@ -130,6 +157,7 @@ fun CoachScreen(onOpenModels: () -> Unit, viewModel: CoachViewModel = hiltViewMo
         CoachStatus.Checking -> Unit
         CoachStatus.NoModel ->
           StatePanel(
+            mood = MascotMood.SLEEPY,
             title = "Your coach lives on this phone",
             body = "Nothing you say leaves the device. To get started, download a coach model. It is a one-time download.",
             action = "Choose a model",
@@ -137,15 +165,16 @@ fun CoachScreen(onOpenModels: () -> Unit, viewModel: CoachViewModel = hiltViewMo
           )
         CoachStatus.Loading ->
           StatePanel(
+            mood = MascotMood.THINKING,
             title = "Waking up your coach",
             body = "Loading the model into memory. This can take a little while the first time.",
             busy = true,
           )
         is CoachStatus.Failed ->
           StatePanel(
+            mood = MascotMood.WORRIED,
             title = "The coach could not start",
             body = status.message,
-            warning = true,
             action = "Try again",
             onAction = viewModel::retry,
             secondaryAction = "Choose another model",
@@ -184,15 +213,33 @@ private fun Transcript(messages: List<CoachMessage>, busy: Boolean, onUndo: (Lon
     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
     verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.Bottom),
   ) {
-    items(messages.asReversed(), key = { it.id }) { message -> MessageRow(message, busy, onUndo, onDecide) }
+    val newestCoach = messages.lastOrNull { it.role != ChatRole.USER }?.id
+    items(messages.asReversed(), key = { it.id }) { message ->
+      MessageRow(
+        message,
+        busy,
+        onUndo,
+        onDecide,
+        showAvatar = message.id == newestCoach,
+        modifier = Modifier.animateItem(fadeInSpec = tween(220), placementSpec = spring(dampingRatio = 0.8f, stiffness = 500f), fadeOutSpec = tween(150)),
+      )
+    }
   }
 }
 
 @Composable
-private fun MessageRow(message: CoachMessage, busy: Boolean, onUndo: (Long) -> Unit, onDecide: (Long, String, Boolean) -> Unit) {
+private fun MessageRow(
+  message: CoachMessage,
+  busy: Boolean,
+  onUndo: (Long) -> Unit,
+  onDecide: (Long, String, Boolean) -> Unit,
+  showAvatar: Boolean,
+  modifier: Modifier = Modifier,
+) {
   val fromUser = message.role == ChatRole.USER
+  val colors = Brand.colors
   Column(
-    modifier = Modifier.fillMaxWidth(),
+    modifier = modifier.fillMaxWidth(),
     horizontalAlignment = if (fromUser) Alignment.End else Alignment.Start,
     verticalArrangement = Arrangement.spacedBy(6.dp),
   ) {
@@ -205,25 +252,29 @@ private fun MessageRow(message: CoachMessage, busy: Boolean, onUndo: (Long) -> U
     }
 
     val waiting = message.streaming && message.text.isEmpty()
-    if (waiting) {
-      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-        Text("Thinking…", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    val shape =
+      RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = if (fromUser) 20.dp else 6.dp, bottomEnd = if (fromUser) 6.dp else 20.dp)
+    if (fromUser) {
+      if (message.text.isNotEmpty()) {
+        Text(
+          message.text,
+          style = MaterialTheme.typography.bodyLarge,
+          color = colors.ember.onFill,
+          modifier = Modifier.widthIn(max = 420.dp).background(colors.ember.fill, shape).padding(horizontal = 14.dp, vertical = 10.dp),
+        )
       }
-    } else if (message.text.isNotEmpty()) {
-      Surface(
-        color = if (fromUser) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
-        contentColor = if (fromUser) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
-        shape =
-          RoundedCornerShape(
-            topStart = 20.dp,
-            topEnd = 20.dp,
-            bottomStart = if (fromUser) 20.dp else 6.dp,
-            bottomEnd = if (fromUser) 6.dp else 20.dp,
-          ),
-        modifier = Modifier.widthIn(max = 520.dp).fillMaxWidth(if (fromUser) 0.85f else 0.92f),
-      ) {
-        Text(message.text, modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp), style = MaterialTheme.typography.bodyLarge)
+    } else if (waiting || message.text.isNotEmpty()) {
+      // The coach's words, with the mascot beside the newest reply.
+      Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (showAvatar) Mascot(if (message.streaming) MascotMood.THINKING else MascotMood.HAPPY, Modifier.size(AVATAR)) else Spacer(Modifier.size(AVATAR))
+        Box(
+          Modifier.widthIn(max = 520.dp)
+            .background(colors.card, shape)
+            .border(2.dp, colors.cardBorder, shape)
+            .padding(horizontal = 14.dp, vertical = 10.dp)
+        ) {
+          if (waiting) TypingDots() else Text(message.text, style = MaterialTheme.typography.bodyLarge)
+        }
       }
     }
 
@@ -240,6 +291,7 @@ private fun MessageRow(message: CoachMessage, busy: Boolean, onUndo: (Long) -> U
       message.stats?.let { stats ->
         Text(
           String.format(Locale.US, "%.1f tokens/s · %d tokens", stats.outputTokensPerSecond, stats.outputTokens),
+          modifier = Modifier.padding(start = if (fromUser) 0.dp else AVATAR + 8.dp),
           style = MaterialTheme.typography.labelSmall,
           color = MaterialTheme.colorScheme.outline,
         )
@@ -250,12 +302,14 @@ private fun MessageRow(message: CoachMessage, busy: Boolean, onUndo: (Long) -> U
 
 @Composable
 private fun ToolLine(activity: ToolActivity, enabled: Boolean, onUndo: (Long) -> Unit) {
-  Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+  Column(Modifier.padding(start = AVATAR + 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
       when (activity.status) {
-        ToolActivity.Status.RUNNING -> CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+        ToolActivity.Status.RUNNING -> CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.5.dp, color = Brand.colors.ember.fill)
         ToolActivity.Status.DONE ->
-          Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+          Box(Modifier.size(20.dp).popIn().background(Brand.colors.mint.fill, CircleShape), contentAlignment = Alignment.Center) {
+            Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(13.dp), tint = Brand.colors.mint.onFill)
+          }
         ToolActivity.Status.FAILED ->
           Icon(Icons.Filled.Warning, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.error)
         ToolActivity.Status.UNDONE,
@@ -277,12 +331,14 @@ private fun ToolLine(activity: ToolActivity, enabled: Boolean, onUndo: (Long) ->
       val actionId = activity.actionId
       if (activity.status == ToolActivity.Status.DONE && actionId != null) {
         // Compact, but still a full-size touch target.
-        TextButton(onClick = { onUndo(actionId) }, enabled = enabled, contentPadding = PaddingValues(horizontal = 12.dp)) { Text("Undo") }
+        TextButton(onClick = { onUndo(actionId) }, enabled = enabled, contentPadding = PaddingValues(horizontal = 12.dp)) {
+          Text("UNDO", style = ButtonLabel, color = Brand.colors.ember.text)
+        }
       }
     }
     // What a confirmed change did, or how an undo went. A cancelled proposal needs no epitaph.
     activity.note?.takeIf { activity.status != ToolActivity.Status.CANCELLED }?.let {
-      Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 22.dp))
+      Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 28.dp))
     }
   }
 }
@@ -290,14 +346,12 @@ private fun ToolLine(activity: ToolActivity, enabled: Boolean, onUndo: (Long) ->
 /** A substantial change the coach wants to make, waiting for the user's word. */
 @Composable
 private fun ConfirmCard(activity: ToolActivity, enabled: Boolean, onDecide: (Boolean) -> Unit) {
-  OutlinedCard(modifier = Modifier.widthIn(max = 520.dp).fillMaxWidth(0.92f)) {
-    Column(Modifier.padding(start = 14.dp, end = 8.dp, top = 12.dp, bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-      Text("Please confirm this change", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-      Text(activity.note ?: activity.label, style = MaterialTheme.typography.bodyLarge)
-      Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-        TextButton(onClick = { onDecide(false) }, enabled = enabled) { Text("Cancel") }
-        TextButton(onClick = { onDecide(true) }, enabled = enabled) { Text("Confirm") }
-      }
+  AccentCard(Brand.colors.sun, Modifier.padding(start = AVATAR + 8.dp).widthIn(max = 520.dp).fillMaxWidth().popIn(), soft = true, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    SectionLabel("Please confirm this change", color = Brand.colors.sun.onSoft)
+    Text(activity.note ?: activity.label, style = MaterialTheme.typography.bodyLarge)
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+      ChunkyButton("Cancel", { onDecide(false) }, Modifier.weight(1f), accent = Brand.colors.ember, style = ChunkyStyle.OUTLINE, enabled = enabled, compact = true)
+      ChunkyButton("Confirm", { onDecide(true) }, Modifier.weight(1f), accent = Brand.colors.mint, enabled = enabled, compact = true)
     }
   }
 }
@@ -305,28 +359,38 @@ private fun ConfirmCard(activity: ToolActivity, enabled: Boolean, onDecide: (Boo
 @Composable
 private fun Welcome(onPick: (String) -> Unit) {
   Column(
-    modifier = Modifier.fillMaxSize().padding(24.dp),
-    verticalArrangement = Arrangement.Center,
-    horizontalAlignment = Alignment.Start,
+    modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
+    verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
   ) {
-    Text("What are we working on today?", style = MaterialTheme.typography.headlineSmall)
-    Spacer(Modifier.height(8.dp))
+    Mascot(MascotMood.WAVE, Modifier.size(120.dp).align(Alignment.CenterHorizontally))
+    Text("What are we working on today?", style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().enter(1))
     Text(
       "Ask about training, food or recovery. Everything stays on this phone.",
       style = MaterialTheme.typography.bodyMedium,
       color = MaterialTheme.colorScheme.onSurfaceVariant,
+      textAlign = TextAlign.Center,
+      modifier = Modifier.fillMaxWidth().enter(2),
     )
-    Spacer(Modifier.height(20.dp))
-    STARTERS.forEach { starter -> SuggestionChip(onClick = { onPick(starter) }, label = { Text(starter) }) }
+    Spacer(Modifier.height(4.dp))
+    STARTERS.forEachIndexed { index, (icon, starter) ->
+      val accent = STARTER_ACCENTS[index % STARTER_ACCENTS.size]()
+      ChunkyCard(Modifier.fillMaxWidth().enter(index + 3), onClick = { onPick(starter) }, onClickLabel = "Ask", contentPadding = PaddingValues(12.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+          IconBadge(icon, accent, size = 40.dp)
+          Text(starter, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+          Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, tint = accent.text, modifier = Modifier.size(18.dp))
+        }
+      }
+    }
   }
 }
 
 @Composable
 private fun StatePanel(
+  mood: MascotMood,
   title: String,
   body: String,
   busy: Boolean = false,
-  warning: Boolean = false,
   action: String? = null,
   onAction: () -> Unit = {},
   secondaryAction: String? = null,
@@ -337,14 +401,8 @@ private fun StatePanel(
     verticalArrangement = Arrangement.Center,
     horizontalAlignment = Alignment.CenterHorizontally,
   ) {
-    if (busy) {
-      CircularProgressIndicator()
-      Spacer(Modifier.height(24.dp))
-    }
-    if (warning) {
-      Icon(Icons.Filled.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(40.dp))
-      Spacer(Modifier.height(16.dp))
-    }
+    Mascot(mood, Modifier.size(150.dp))
+    Spacer(Modifier.height(16.dp))
     Text(title, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
     Spacer(Modifier.height(8.dp))
     Text(
@@ -353,13 +411,17 @@ private fun StatePanel(
       color = MaterialTheme.colorScheme.onSurfaceVariant,
       textAlign = TextAlign.Center,
     )
+    if (busy) {
+      Spacer(Modifier.height(24.dp))
+      TypingDots()
+    }
     if (action != null) {
       Spacer(Modifier.height(24.dp))
-      Button(onClick = onAction) { Text(action) }
+      ChunkyButton(action, onAction, Modifier.fillMaxWidth().pulse())
     }
     if (secondaryAction != null) {
-      Spacer(Modifier.height(4.dp))
-      OutlinedButton(onClick = onSecondaryAction) { Text(secondaryAction) }
+      Spacer(Modifier.height(12.dp))
+      ChunkyButton(secondaryAction, onSecondaryAction, Modifier.fillMaxWidth(), style = ChunkyStyle.OUTLINE)
     }
   }
 }
@@ -397,32 +459,29 @@ private fun MessageInput(
   LifecycleEventEffect(Lifecycle.Event.ON_STOP) { voice.cancel() }
 
   if (explaining) {
-    AlertDialog(
-      onDismissRequest = { explaining = false },
-      title = { Text("Voice typing uses your phone's speech service") },
-      text = {
-        Text(
-          "This phone cannot turn speech into text by itself, so voice typing goes through its speech service " +
-            "(on most phones, Google's). That service may send what you say to its provider.\n\n" +
-            "BodyFitness itself still sends nothing, and what you type never leaves the phone."
-        )
+    ChunkyDialog(
+      title = "Voice typing uses your phone's speech service",
+      confirmLabel = "Use voice typing",
+      onConfirm = {
+        explaining = false
+        onAcceptVoiceService()
+        startVoice()
       },
-      confirmButton = {
-        TextButton(
-          onClick = {
-            explaining = false
-            onAcceptVoiceService()
-            startVoice()
-          }
-        ) {
-          Text("Use voice typing")
-        }
-      },
-      dismissButton = { TextButton(onClick = { explaining = false }) { Text("Not now") } },
-    )
+      onDismiss = { explaining = false },
+      dismissLabel = "Not now",
+      mascot = MascotMood.THINKING,
+    ) {
+      Text(
+        "This phone cannot turn speech into text by itself, so voice typing goes through its speech service " +
+          "(on most phones, Google's). That service may send what you say to its provider.\n\n" +
+          "BodyFitness itself still sends nothing, and what you type never leaves the phone.",
+        style = MaterialTheme.typography.bodyMedium,
+      )
+    }
   }
 
-  Surface(tonalElevation = 2.dp) {
+  Surface(color = MaterialTheme.colorScheme.background) {
+    HorizontalDivider(color = Brand.colors.cardBorder, thickness = 2.dp)
     Column(
       // Whichever is taller: the keyboard or the navigation bar. Never both.
       Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime)).padding(horizontal = 12.dp, vertical = 8.dp)
@@ -459,7 +518,9 @@ private fun MessageInput(
         )
         if (voiceMode != VoiceMode.NONE && !generating) {
           if (voice.listening) {
-            FilledTonalIconButton(onClick = voice::finish) { Icon(Icons.Filled.Check, contentDescription = "Done speaking") }
+            ChunkyIconButton(onClick = voice::finish, contentDescription = "Done speaking", accent = Brand.colors.mint, style = ChunkyStyle.FILLED, size = 52.dp, modifier = Modifier.pulse()) {
+              Icon(Icons.Filled.Check, contentDescription = null)
+            }
           } else {
             IconButton(
               onClick = {
@@ -472,17 +533,20 @@ private fun MessageInput(
           }
         }
         if (generating) {
-          FilledIconButton(onClick = onStop) { Icon(Icons.Filled.Close, contentDescription = "Stop") }
+          ChunkyIconButton(onClick = onStop, contentDescription = "Stop", accent = Brand.colors.berry, style = ChunkyStyle.FILLED, size = 52.dp) { Icon(Icons.Filled.Close, contentDescription = null) }
         } else {
-          FilledIconButton(
+          ChunkyIconButton(
             onClick = {
               voice.cancel()
               onSend(draft)
               draft = ""
             },
+            contentDescription = "Send",
+            style = ChunkyStyle.FILLED,
             enabled = draft.isNotBlank(),
+            size = 52.dp,
           ) {
-            Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send")
+            Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null)
           }
         }
       }
@@ -490,9 +554,41 @@ private fun MessageInput(
   }
 }
 
+/** Dots that bounce one after another while the coach works out what to say. */
+@Composable
+private fun TypingDots() {
+  val reduce = Brand.reduceMotion
+  val transition = rememberInfiniteTransition(label = "typing")
+  val phase by
+    if (reduce) remember { mutableFloatStateOf(0f) }
+    else transition.animateFloat(0f, 1f, infiniteRepeatable(tween(900, easing = LinearEasing)), label = "phase")
+  val tint = MaterialTheme.colorScheme.onSurfaceVariant
+  Row(
+    Modifier.height(22.dp).semantics { contentDescription = "Your coach is thinking" },
+    horizontalArrangement = Arrangement.spacedBy(5.dp),
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    repeat(3) { index ->
+      Box(
+        Modifier.size(8.dp)
+          .graphicsLayer {
+            // Each dot hops in its own third of the cycle.
+            val local = ((phase - index / 3f + 1f) % 1f) * 3f
+            translationY = if (local < 1f) -sin(local * PI.toFloat()) * 6.dp.toPx() else 0f
+          }
+          .background(tint, CircleShape)
+      )
+    }
+  }
+}
+
+private val AVATAR = 36.dp
+
 private val STARTERS =
   listOf(
-    "Give me a 20-minute bodyweight workout",
-    "What should I eat before a morning workout?",
-    "How much protein do I need each day?",
+    AppIcons.Kettlebell to "Give me a 20-minute bodyweight workout",
+    AppIcons.Food to "What should I eat before a morning workout?",
+    AppIcons.Flame to "How much protein do I need each day?",
   )
+
+private val STARTER_ACCENTS: List<@Composable () -> Accent> = listOf({ Brand.colors.ember }, { Brand.colors.mint }, { Brand.colors.grape })

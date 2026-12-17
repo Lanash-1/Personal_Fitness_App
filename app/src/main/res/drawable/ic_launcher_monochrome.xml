@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The mascot in one colour for themed icons: its eyes and smile are cut out of the bell. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="7"
+        android:pathData="M40.5,51C38.5,27 69.5,27 67.5,51" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M44.5,75h19a2.6,2.6 0,0 1,0 5.2h-19a2.6,2.6 0,0 1,0 -5.2zM35,60a19,19 0,1 0,38 0a19,19 0,1 0,-38 0zM44.6,60a3.6,3.8 0,1 1,7.2 0a3.6,3.8 0,1 1,-7.2 0zM56.2,60a3.6,3.8 0,1 1,7.2 0a3.6,3.8 0,1 1,-7.2 0zM49.4,66.1L50.6,67.1Q54,70.1 57.4,67.1L58.6,66.1Q54,72.2 49.4,66.1z" />
+</vector>

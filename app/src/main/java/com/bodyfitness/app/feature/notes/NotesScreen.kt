@@ -15,11 +15,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
@@ -43,6 +41,16 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.bodyfitness.app.data.CoachNote
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import com.bodyfitness.app.theme.Brand
+import com.bodyfitness.app.ui.ChunkyButton
+import com.bodyfitness.app.ui.ChunkyCard
+import com.bodyfitness.app.ui.MascotMood
+import com.bodyfitness.app.ui.MascotSays
+import com.bodyfitness.app.ui.shake
 import com.bodyfitness.app.data.CoachRepository
 import kotlinx.coroutines.launch
 
@@ -72,11 +80,11 @@ fun NotesScreen(onBack: () -> Unit, viewModel: NotesViewModel = hiltViewModel())
       verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
       item {
-        Text(
-          "What your coach keeps in mind about you in every conversation. Say \"remember that …\" in the chat to add to it, " +
+        MascotSays(
+          "What I keep in mind about you in every conversation. Say \"remember that …\" in the chat to add to it, " +
             "or write it here. Notes stay on this phone.",
+          mood = MascotMood.THINKING,
           style = MaterialTheme.typography.bodyMedium,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
       }
       item {
@@ -84,7 +92,7 @@ fun NotesScreen(onBack: () -> Unit, viewModel: NotesViewModel = hiltViewModel())
           OutlinedTextField(
             value = draft,
             onValueChange = { draft = it.take(CoachRepository.MAX_NOTE_LENGTH) },
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.weight(1f).shake(problem),
             label = { Text("Add a note") },
             placeholder = { Text("For example: no gym on Sundays") },
             supportingText = problem?.let { message -> { Text(message) } },
@@ -93,7 +101,7 @@ fun NotesScreen(onBack: () -> Unit, viewModel: NotesViewModel = hiltViewModel())
             keyboardActions = KeyboardActions(onDone = { keep() }),
             maxLines = 3,
           )
-          FilledTonalButton(onClick = keep, enabled = draft.isNotBlank(), modifier = Modifier.padding(top = 8.dp)) { Text("Add") }
+          ChunkyButton("Add", keep, Modifier.padding(top = 6.dp), accent = Brand.colors.sky, enabled = draft.isNotBlank(), compact = true)
         }
       }
       when (val list = notes) {
@@ -108,7 +116,7 @@ fun NotesScreen(onBack: () -> Unit, viewModel: NotesViewModel = hiltViewModel())
           }
         else ->
           items(list, key = { it.id }) { note ->
-            NoteRow(note) {
+            NoteRow(note, Modifier.animateItem()) {
               viewModel.remove(note)
               scope.launch {
                 // Long enough to read, find the button and reach it, also with a screen reader.
@@ -123,9 +131,10 @@ fun NotesScreen(onBack: () -> Unit, viewModel: NotesViewModel = hiltViewModel())
 }
 
 @Composable
-private fun NoteRow(note: CoachNote, onRemove: () -> Unit) {
-  OutlinedCard(Modifier.fillMaxWidth()) {
-    Row(Modifier.padding(start = 16.dp, top = 4.dp, bottom = 4.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+private fun NoteRow(note: CoachNote, modifier: Modifier = Modifier, onRemove: () -> Unit) {
+  ChunkyCard(modifier.fillMaxWidth(), contentPadding = PaddingValues(start = 14.dp, top = 4.dp, bottom = 4.dp, end = 4.dp)) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+      Box(Modifier.size(10.dp).background(Brand.colors.sky.fill, CircleShape))
       Text(note.text, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f).padding(vertical = 8.dp))
       IconButton(onClick = onRemove) { Icon(Icons.Filled.Delete, contentDescription = "Remove note: ${note.text}") }
     }

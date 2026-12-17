@@ -1,5 +1,9 @@
 package com.bodyfitness.app.feature.progress
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -8,6 +12,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -24,7 +29,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
@@ -34,6 +39,7 @@ import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import com.bodyfitness.app.domain.TrendPoint
+import com.bodyfitness.app.theme.Brand
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
@@ -41,25 +47,39 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.min
 
-/**
- * The colours charts are drawn in. The data colour is fixed rather than taken from the theme:
- * a wallpaper-derived accent can be too pale in dark mode to read as a line. These two blues
- * were checked for contrast and lightness against light and dark card surfaces.
- */
+/** The colours charts are drawn in: the app's blue for the data, on the card it sits in. */
 @Immutable
 data class ChartColors(val series: Color, val muted: Color, val grid: Color, val text: Color, val surface: Color)
 
 @Composable
 fun chartColors(surface: Color = MaterialTheme.colorScheme.surfaceContainerLow): ChartColors {
   val scheme = MaterialTheme.colorScheme
-  val dark = surface.luminance() < 0.5f
   return ChartColors(
-    series = if (dark) Color(0xFF338CED) else Color(0xFF257DE0),
+    series = Brand.colors.sky.fill,
     muted = scheme.onSurfaceVariant.copy(alpha = 0.55f),
     grid = scheme.outlineVariant,
     text = scheme.onSurfaceVariant,
     surface = surface,
   )
+}
+
+/**
+ * How much of a chart's data is drawn, from 0 to 1. It runs once each time [key] changes, so
+ * a new range draws itself in; with animations turned off it is always 1.
+ */
+@Composable
+private fun rememberReveal(key: Any): Animatable<Float, AnimationVector1D> {
+  val reduce = Brand.reduceMotion
+  val reveal = remember { Animatable(if (reduce) 1f else 0f) }
+  LaunchedEffect(key, reduce) {
+    if (reduce) {
+      reveal.snapTo(1f)
+    } else {
+      reveal.snapTo(0f)
+      reveal.animateTo(1f, tween(REVEAL_MILLIS, easing = FastOutSlowInEasing))
+    }
+  }
+  return reveal
 }
 
 /** The part of the canvas the data is drawn in, inside the axis labels. */
@@ -114,6 +134,7 @@ fun TrendChart(
   val band = dateLabels.first().second.size.height + pad
   val currentSelected by rememberUpdatedState(selected)
   val currentOnSelect by rememberUpdatedState(onSelect)
+  val reveal = rememberReveal(points)
 
   fun plot(width: Float, height: Float) = Plot(gutter, pad, width - pad, height - band)
   fun x(plot: Plot, day: Long): Float = if (lastDay == firstDay) (plot.left + plot.right) / 2 else plot.left + (day - firstDay).toFloat() / (lastDay - firstDay) * plot.width
@@ -145,21 +166,25 @@ fun TrendChart(
     }
     drawDateLabels(dateLabels.map { (day, label) -> x(plot, day) to label }, plot, size.height)
 
-    if (showTrend) {
-      for (point in points) drawCircle(colors.muted, radius = 3.dp.toPx(), center = Offset(x(plot, point.date.toEpochDay()), y(point.value)))
+    // The data draws itself in from the left.
+    val shownTo = plot.left + plot.width * reveal.value + 8.dp.toPx()
+    clipRect(right = shownTo) {
+      if (showTrend) {
+        for (point in points) drawCircle(colors.muted, radius = 3.dp.toPx(), center = Offset(x(plot, point.date.toEpochDay()), y(point.value)))
+      }
+      val line = Path()
+      points.forEachIndexed { index, point ->
+        val at = Offset(x(plot, point.date.toEpochDay()), y(if (showTrend) point.trend else point.value))
+        if (index == 0) line.moveTo(at.x, at.y) else line.lineTo(at.x, at.y)
+      }
+      drawPath(line, colors.series, style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+      if (!showTrend && points.size <= MAX_MARKED_POINTS) {
+        for (point in points) marker(Offset(x(plot, point.date.toEpochDay()), y(point.value)), colors.series, colors.surface)
+      }
+      // The end of the line is where it stands now.
+      val last = points.last()
+      marker(Offset(x(plot, lastDay), y(if (showTrend) last.trend else last.value)), colors.series, colors.surface)
     }
-    val line = Path()
-    points.forEachIndexed { index, point ->
-      val at = Offset(x(plot, point.date.toEpochDay()), y(if (showTrend) point.trend else point.value))
-      if (index == 0) line.moveTo(at.x, at.y) else line.lineTo(at.x, at.y)
-    }
-    drawPath(line, colors.series, style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
-    if (!showTrend && points.size <= MAX_MARKED_POINTS) {
-      for (point in points) marker(Offset(x(plot, point.date.toEpochDay()), y(point.value)), colors.series, colors.surface)
-    }
-    // The end of the line is where it stands now.
-    val last = points.last()
-    marker(Offset(x(plot, lastDay), y(if (showTrend) last.trend else last.value)), colors.series, colors.surface)
 
     points.firstOrNull { it.date == selected }?.let { point ->
       val at = x(plot, point.date.toEpochDay())
@@ -206,6 +231,7 @@ fun DailyBars(
   val band = dayLabels.first().size.height + pad
   val currentSelected by rememberUpdatedState(selected)
   val currentOnSelect by rememberUpdatedState(onSelect)
+  val reveal = rememberReveal(days)
 
   fun plot(width: Float, height: Float) = Plot(gutter, pad, width - pad, height - band)
 
@@ -240,7 +266,10 @@ fun DailyBars(
       val label = dayLabels[index]
       drawText(label, topLeft = Offset(centre - label.size.width / 2f, size.height - label.size.height))
       if (value == null || value <= 0) return@forEachIndexed
-      val top = y(value.toDouble())
+      // Bars rise one after another, left to right.
+      val grown = ((reveal.value - index * 0.4f / days.size) / 0.6f).coerceIn(0f, 1f)
+      if (grown <= 0f) return@forEachIndexed
+      val top = plot.bottom - (plot.bottom - y(value.toDouble())) * grown
       // Rounded where the value ends, square where it stands on the baseline.
       val corner = CornerRadius(min(4.dp.toPx(), (plot.bottom - top)))
       val shape = Path().apply { addRoundRect(RoundRect(Rect(centre - bar / 2, top, centre + bar / 2, plot.bottom), topLeft = corner, topRight = corner)) }
@@ -281,5 +310,6 @@ private fun DrawScope.drawDateLabels(labels: List<Pair<Float, TextLayoutResult>>
 
 /** Above this many, a dot on every value turns the line into a string of beads. */
 private const val MAX_MARKED_POINTS = 40
+private const val REVEAL_MILLIS = 900
 private val SHORT_DATE: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH)
 private val LONG_DATE: DateTimeFormatter = DateTimeFormatter.ofPattern("MMM yy", Locale.ENGLISH)

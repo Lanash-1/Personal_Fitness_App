@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -32,6 +31,11 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import com.bodyfitness.app.data.db.MetricType
+import com.bodyfitness.app.theme.Brand
+import com.bodyfitness.app.ui.ChunkyButton
+import com.bodyfitness.app.ui.ChunkyDialog
+import com.bodyfitness.app.ui.ChunkyStyle
+import com.bodyfitness.app.ui.shake
 import com.bodyfitness.app.feature.common.howTo
 import com.bodyfitness.app.feature.common.title
 import java.time.Instant
@@ -70,10 +74,14 @@ fun MeasurementDialog(
   val focus = remember { FocusRequester() }
   LaunchedEffect(Unit) { focus.requestFocus() }
 
-  AlertDialog(
-    onDismissRequest = onDismiss,
-    title = { Text(if (dateEditable) type.title else "${type.title} on ${date.format(DAY)}") },
-    text = {
+  ChunkyDialog(
+    title = if (dateEditable) type.title else "${type.title} on ${date.format(DAY)}",
+    confirmLabel = "Save",
+    onConfirm = { onSave(field.text, day) },
+    onDismiss = onDismiss,
+    accent = Brand.colors.sky,
+    extra = onDelete?.let { delete -> { TextButton(onClick = delete, modifier = Modifier.fillMaxWidth()) { Text("Delete", color = MaterialTheme.colorScheme.error) } } },
+  ) {
       Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedTextField(
           value = field,
@@ -83,29 +91,22 @@ fun MeasurementDialog(
           },
           suffix = { Text(type.unit) },
           singleLine = true,
+          textStyle = MaterialTheme.typography.headlineSmall,
           isError = shownError != null,
           supportingText = shownError?.let { { Text(it) } },
           keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
           keyboardActions = KeyboardActions(onDone = { onSave(field.text, day) }),
-          modifier = Modifier.fillMaxWidth().focusRequester(focus),
+          modifier = Modifier.fillMaxWidth().focusRequester(focus).shake(shownError),
         )
         if (dateEditable) {
           Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("Measured", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-            TextButton(onClick = { pickingDay = true }) { Text(if (day == today) "Today" else day.format(DAY_WITH_YEAR)) }
+            ChunkyButton(if (day == today) "Today" else day.format(DAY_WITH_YEAR), { pickingDay = true }, accent = Brand.colors.sky, style = ChunkyStyle.OUTLINE, compact = true)
           }
         }
         Text(type.howTo, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
       }
-    },
-    confirmButton = { TextButton(onClick = { onSave(field.text, day) }) { Text("Save") } },
-    dismissButton = {
-      Row {
-        if (onDelete != null) TextButton(onClick = onDelete) { Text("Delete", color = MaterialTheme.colorScheme.error) }
-        TextButton(onClick = onDismiss) { Text("Cancel") }
-      }
-    },
-  )
+  }
 
   if (pickingDay) {
     // The picker works in UTC midnights; a calendar day is turned into one and back.

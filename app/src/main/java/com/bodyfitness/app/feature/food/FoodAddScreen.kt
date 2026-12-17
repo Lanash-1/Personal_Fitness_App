@@ -1,6 +1,22 @@
 package com.bodyfitness.app.feature.food
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Search
+import com.bodyfitness.app.theme.Brand
+import com.bodyfitness.app.ui.ChunkyButton
+import com.bodyfitness.app.ui.ChunkyDialog
+import com.bodyfitness.app.ui.ChunkyStyle
+import com.bodyfitness.app.ui.MascotMood
+import com.bodyfitness.app.ui.MascotSays
+import com.bodyfitness.app.ui.Pill
+import com.bodyfitness.app.ui.SectionLabel
+import com.bodyfitness.app.ui.shake
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -12,13 +28,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -102,7 +115,9 @@ fun FoodAddScreen(date: LocalDate, meal: MealType?, onBack: () -> Unit, viewMode
           query = it.take(60)
           viewModel.search(query)
         },
-        placeholder = { Text("Search food, for example idli or chicken curry") },
+        placeholder = { Text("Search food, like idli or dosa", maxLines = 1) },
+        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, tint = Brand.colors.mint.text) },
+        shape = RoundedCornerShape(50),
         singleLine = true,
         trailingIcon = {
           if (query.isNotEmpty()) {
@@ -117,7 +132,7 @@ fun FoodAddScreen(date: LocalDate, meal: MealType?, onBack: () -> Unit, viewMode
           }
         },
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).focusRequester(focus),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).focusRequester(focus),
       )
       LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(vertical = 8.dp)) {
         if (!state.searching && state.recentCount > 0) item(key = "recent-header") { ListHeader("Had lately") }
@@ -127,11 +142,11 @@ fun FoodAddScreen(date: LocalDate, meal: MealType?, onBack: () -> Unit, viewMode
         }
         if (!state.loading) {
           item(key = "create") {
-            Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
               if (state.searching && state.results.isEmpty()) {
-                Text("Nothing called \"$query\" in the list.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                MascotSays("I could not find \"$query\". You can add it yourself.", mood = MascotMood.WORRIED)
               }
-              TextButton(onClick = { creating = true }) { Text("Add a food of your own") }
+              ChunkyButton("Add a food of your own", { creating = true }, Modifier.fillMaxWidth(), accent = Brand.colors.mint, style = ChunkyStyle.OUTLINE, icon = Icons.Filled.Add)
             }
           }
         }
@@ -172,12 +187,16 @@ fun FoodAddScreen(date: LocalDate, meal: MealType?, onBack: () -> Unit, viewMode
 
 @Composable
 private fun ListHeader(text: String) {
-  Text(text, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+  SectionLabel(text, Modifier.padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 6.dp))
 }
 
 @Composable
 private fun FoodRow(food: Food, onClick: () -> Unit) {
-  Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+  Row(
+    Modifier.fillMaxWidth().clickable(onClickLabel = "Add", onClick = onClick).padding(horizontal = 20.dp, vertical = 10.dp),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(10.dp),
+  ) {
     Column(Modifier.weight(1f)) {
       Text(food.name, style = MaterialTheme.typography.bodyLarge)
       val portion = food.defaultPortion
@@ -187,7 +206,10 @@ private fun FoodRow(food: Food, onClick: () -> Unit) {
         color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
     }
-    food.caution?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline, modifier = Modifier.padding(start = 8.dp)) }
+    food.caution?.let { Pill(it, Brand.colors.sun) }
+    Box(Modifier.size(34.dp).background(Brand.colors.mint.soft, CircleShape), contentAlignment = Alignment.Center) {
+      Icon(Icons.Filled.Add, contentDescription = null, tint = Brand.colors.mint.text, modifier = Modifier.size(20.dp))
+    }
   }
 }
 
@@ -195,11 +217,14 @@ private fun FoodRow(food: Food, onClick: () -> Unit) {
 private fun CustomFoodDialog(startName: String, error: String?, onSave: (CustomFoodForm) -> Unit, onDismiss: () -> Unit) {
   var form by remember { mutableStateOf(CustomFoodForm(name = startName.replaceFirstChar { it.uppercase() })) }
   val decimal = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next)
-  AlertDialog(
-    onDismissRequest = onDismiss,
-    title = { Text("Your own food") },
-    text = {
-      Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+  ChunkyDialog(
+    title = "Your own food",
+    confirmLabel = "Save",
+    onConfirm = { onSave(form) },
+    onDismiss = onDismiss,
+    accent = Brand.colors.mint,
+  ) {
+      Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Enter the values for one serving, as printed on the pack or the menu.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         OutlinedTextField(
           value = form.name,
@@ -219,10 +244,7 @@ private fun CustomFoodDialog(startName: String, error: String?, onSave: (CustomF
           OutlinedTextField(value = form.fat, onValueChange = { form = form.copy(fat = it.take(5)) }, label = { Text("Fat") }, suffix = { Text("g") }, singleLine = true, keyboardOptions = decimal.copy(imeAction = ImeAction.Done), modifier = Modifier.weight(1f))
         }
         Text("Weight is optional. With it you can also log this food in grams.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+        error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.shake(it)) }
       }
-    },
-    confirmButton = { TextButton(onClick = { onSave(form) }) { Text("Save") } },
-    dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
-  )
+  }
 }

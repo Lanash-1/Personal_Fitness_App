@@ -15,17 +15,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -40,6 +36,15 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.bodyfitness.app.data.backup.BackupSummary
+import androidx.compose.material.icons.filled.Refresh
+import com.bodyfitness.app.theme.Brand
+import com.bodyfitness.app.ui.ChunkyButton
+import com.bodyfitness.app.ui.ChunkyDialog
+import com.bodyfitness.app.ui.ChunkyStyle
+import com.bodyfitness.app.ui.IconBadge
+import com.bodyfitness.app.ui.Mascot
+import com.bodyfitness.app.ui.MascotMood
+import com.bodyfitness.app.ui.popIn
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -69,6 +74,7 @@ fun BackupScreen(onBack: () -> Unit, viewModel: BackupViewModel = hiltViewModel(
       Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),
       verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
+      IconBadge(Icons.Filled.Refresh, Brand.colors.sky, Modifier.align(Alignment.CenterHorizontally).popIn(), size = 72.dp)
       Text(
         "A backup is one file with everything you have entered: your profile, plans, workouts, food diary, measurements, " +
           "reminders, and your conversations and notes with the coach.",
@@ -80,18 +86,22 @@ fun BackupScreen(onBack: () -> Unit, viewModel: BackupViewModel = hiltViewModel(
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
-      Button(onClick = { create.launch(viewModel.suggestedName()) }, enabled = !working, modifier = Modifier.fillMaxWidth()) { Text("Save a backup") }
-      OutlinedButton(onClick = { pick.launch(BACKUP_TYPES) }, enabled = !working, modifier = Modifier.fillMaxWidth()) { Text("Restore from a backup") }
+      ChunkyButton("Save a backup", { create.launch(viewModel.suggestedName()) }, Modifier.fillMaxWidth(), accent = Brand.colors.sky, enabled = !working)
+      ChunkyButton("Restore from a backup", { pick.launch(BACKUP_TYPES) }, Modifier.fillMaxWidth(), accent = Brand.colors.sky, style = ChunkyStyle.OUTLINE, enabled = !working)
 
       // Read out when it changes: the result of a tap appears here, away from the button.
       Column(Modifier.semantics { liveRegion = LiveRegionMode.Polite }) {
         when (val now = state) {
           is BackupState.Working ->
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-              CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+              CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.5.dp, color = Brand.colors.sky.fill)
               Text(now.what, style = MaterialTheme.typography.bodyMedium)
             }
-          BackupState.Saved -> Text("Backup saved.", style = MaterialTheme.typography.bodyMedium)
+          BackupState.Saved ->
+            Row(Modifier.popIn(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+              Mascot(MascotMood.HAPPY, Modifier.size(48.dp))
+              Text("Backup saved.", style = MaterialTheme.typography.titleMedium, color = Brand.colors.mint.text)
+            }
           is BackupState.Failed -> Text(now.message, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
           else -> Unit
         }
@@ -100,19 +110,21 @@ fun BackupScreen(onBack: () -> Unit, viewModel: BackupViewModel = hiltViewModel(
   }
 
   (state as? BackupState.ReadyToRestore)?.let { ready ->
-    AlertDialog(
-      onDismissRequest = viewModel::cancelRestore,
-      title = { Text("Replace your data with this backup?") },
-      text = {
-        Text(
-          describe(ready.summary) +
-            "\n\nEverything in the app now is replaced by what is in the file, and the app restarts. This cannot be undone, " +
-            "so save a backup of what you have now first if you might want it back."
-        )
-      },
-      confirmButton = { TextButton(onClick = viewModel::confirmRestore) { Text("Replace and restart") } },
-      dismissButton = { TextButton(onClick = viewModel::cancelRestore) { Text("Cancel") } },
-    )
+    ChunkyDialog(
+      title = "Replace your data with this backup?",
+      confirmLabel = "Replace and restart",
+      onConfirm = viewModel::confirmRestore,
+      onDismiss = viewModel::cancelRestore,
+      accent = Brand.colors.berry,
+      mascot = MascotMood.WORRIED,
+    ) {
+      Text(
+        describe(ready.summary) +
+          "\n\nEverything in the app now is replaced by what is in the file, and the app restarts. This cannot be undone, " +
+          "so save a backup of what you have now first if you might want it back.",
+        style = MaterialTheme.typography.bodyMedium,
+      )
+    }
   }
 }
 

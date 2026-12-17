@@ -21,20 +21,14 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -47,7 +41,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
@@ -55,6 +48,17 @@ import androidx.core.content.ContextCompat
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.bodyfitness.app.BuildConfig
+import com.bodyfitness.app.feature.common.AppIcons
+import com.bodyfitness.app.theme.Brand
+import com.bodyfitness.app.ui.ChunkyBar
+import com.bodyfitness.app.ui.ChunkyButton
+import com.bodyfitness.app.ui.ChunkyCard
+import com.bodyfitness.app.ui.ChunkyDialog
+import com.bodyfitness.app.ui.ChunkyStyle
+import com.bodyfitness.app.ui.IconBadge
+import com.bodyfitness.app.ui.MascotMood
+import com.bodyfitness.app.ui.MascotSays
+import com.bodyfitness.app.ui.Pill
 import com.bodyfitness.app.core.formatBytes
 import com.bodyfitness.app.llm.DownloadState
 
@@ -112,11 +116,11 @@ fun ModelsScreen(onBack: () -> Unit, onOpenBench: () -> Unit, onOpenEval: () -> 
       verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
       item {
-        Text(
-          "The coach is a language model that runs on this phone. Pick one that suits its memory." +
+        MascotSays(
+          "I am a language model that runs on this phone. Pick one that suits its memory." +
             if (state.loading) "" else " This phone has ${state.deviceRamGb} GB of memory and ${formatBytes(state.freeStorageBytes)} of free storage.",
+          mood = MascotMood.HAPPY,
           style = MaterialTheme.typography.bodyMedium,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
       }
 
@@ -133,18 +137,13 @@ fun ModelsScreen(onBack: () -> Unit, onOpenBench: () -> Unit, onOpenEval: () -> 
 
       item {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-          OutlinedButton(onClick = { filePicker.launch(arrayOf("*/*")) }, enabled = state.importing == null) {
-            Text("Import a model file")
-          }
+          ChunkyButton("Import a model file", { filePicker.launch(arrayOf("*/*")) }, Modifier.fillMaxWidth(), style = ChunkyStyle.OUTLINE, enabled = state.importing == null)
           state.importing?.let { progress ->
             val total = progress.totalBytes
             if (total != null && total > 0) {
-              LinearProgressIndicator(
-                progress = { (progress.copiedBytes.toFloat() / total).coerceIn(0f, 1f) },
-                modifier = Modifier.fillMaxWidth(),
-              )
+              ChunkyBar((progress.copiedBytes.toFloat() / total).coerceIn(0f, 1f), color = Brand.colors.grape.fill, delayMillis = 0)
             } else {
-              LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+              LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = Brand.colors.grape.fill, trackColor = Brand.colors.track)
             }
             Text("Copying ${formatBytes(progress.copiedBytes)}", style = MaterialTheme.typography.labelMedium)
           }
@@ -157,8 +156,8 @@ fun ModelsScreen(onBack: () -> Unit, onOpenBench: () -> Unit, onOpenEval: () -> 
       }
 
       item {
-        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
-          Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+        ChunkyCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
+          Column {
             SettingRow(
               title = "Download on Wi-Fi only",
               body = "Model files are large. Turn off to allow mobile data.",
@@ -183,27 +182,24 @@ fun ModelsScreen(onBack: () -> Unit, onOpenBench: () -> Unit, onOpenEval: () -> 
   }
 
   confirmDelete?.let { row ->
-    AlertDialog(
-      onDismissRequest = { confirmDelete = null },
-      title = { Text("Delete ${row.name}?") },
-      text = {
-        Text(
-          if (row.inCatalog) "This frees up to ${formatBytes(row.storageBytes)}. You can download it again later."
-          else "This frees up to ${formatBytes(row.storageBytes)}. You will need the original file to bring it back."
-        )
+    ChunkyDialog(
+      title = "Delete ${row.name}?",
+      confirmLabel = "Delete",
+      onConfirm = {
+        viewModel.delete(row.id)
+        confirmDelete = null
       },
-      confirmButton = {
-        TextButton(
-          onClick = {
-            viewModel.delete(row.id)
-            confirmDelete = null
-          }
-        ) {
-          Text("Delete")
-        }
-      },
-      dismissButton = { TextButton(onClick = { confirmDelete = null }) { Text("Keep") } },
-    )
+      onDismiss = { confirmDelete = null },
+      dismissLabel = "Keep",
+      accent = Brand.colors.berry,
+      mascot = MascotMood.WORRIED,
+    ) {
+      Text(
+        if (row.inCatalog) "This frees up to ${formatBytes(row.storageBytes)}. You can download it again later."
+        else "This frees up to ${formatBytes(row.storageBytes)}. You will need the original file to bring it back.",
+        style = MaterialTheme.typography.bodyMedium,
+      )
+    }
   }
 }
 
@@ -216,21 +212,21 @@ private fun ModelCard(
   onUse: () -> Unit,
   onDelete: () -> Unit,
 ) {
-  Card(
-    colors =
-      CardDefaults.cardColors(
-        containerColor =
-          if (row.active) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow
-      )
+  val colors = Brand.colors
+  ChunkyCard(
+    Modifier.fillMaxWidth(),
+    color = if (row.active) colors.mint.soft else colors.card,
+    edge = if (row.active) colors.mint.fill.copy(alpha = 0.5f) else colors.cardBorder,
+    verticalArrangement = Arrangement.spacedBy(8.dp),
   ) {
-    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        IconBadge(AppIcons.Kettlebell, if (row.active) colors.mint else colors.grape, filled = row.active)
         Text(row.name, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-        when {
-          row.active -> Badge("In use", MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.onPrimary)
-          row.recommended -> Badge("Recommended", MaterialTheme.colorScheme.tertiaryContainer, MaterialTheme.colorScheme.onTertiaryContainer)
-          row.tooHeavy -> Badge("Too large for this phone", MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.onErrorContainer)
-        }
+      }
+      when {
+        row.active -> Pill("In use", colors.mint, filled = true)
+        row.recommended -> Pill("Recommended", colors.sun, filled = true)
+        row.tooHeavy -> Pill("Too large for this phone", colors.berry)
       }
       row.summary?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
       Text(
@@ -247,13 +243,13 @@ private fun ModelCard(
       when {
         row.installed ->
           Row(verticalAlignment = Alignment.CenterVertically) {
-            if (!row.active) Button(onClick = onUse) { Text("Use this model") }
+            if (!row.active) ChunkyButton("Use this model", onUse, accent = colors.mint, compact = true)
             Spacer(Modifier.weight(1f))
             IconButton(onClick = onDelete) { Icon(Icons.Filled.Delete, contentDescription = "Delete ${row.name}") }
           }
         else ->
           when (val download = row.download) {
-            DownloadState.Idle -> Button(onClick = onDownload) { Text("Download") }
+            DownloadState.Idle -> ChunkyButton("Download", onDownload, Modifier.fillMaxWidth(), accent = colors.grape, compact = true)
             DownloadState.Waiting ->
               DownloadProgress(
                 label = if (wifiOnly) "Waiting for Wi-Fi…" else "Waiting for a connection…",
@@ -270,11 +266,10 @@ private fun ModelCard(
               )
             is DownloadState.Failed -> {
               Text(download.message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-              Button(onClick = onDownload) { Text("Try again") }
+              ChunkyButton("Try again", onDownload, Modifier.fillMaxWidth(), accent = colors.grape, compact = true)
             }
           }
       }
-    }
   }
 }
 
@@ -282,21 +277,14 @@ private fun ModelCard(
 private fun DownloadProgress(label: String, fraction: Float?, onCancel: () -> Unit) {
   Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
     if (fraction != null) {
-      LinearProgressIndicator(progress = { fraction.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
+      ChunkyBar(fraction.coerceIn(0f, 1f), color = Brand.colors.grape.fill, delayMillis = 0)
     } else {
-      LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+      LinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(8.dp), color = Brand.colors.grape.fill, trackColor = Brand.colors.track)
     }
     Row(verticalAlignment = Alignment.CenterVertically) {
       Text(label, style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f))
       TextButton(onClick = onCancel) { Text("Cancel") }
     }
-  }
-}
-
-@Composable
-private fun Badge(text: String, background: Color, content: Color) {
-  Surface(color = background, contentColor = content, shape = MaterialTheme.shapes.small) {
-    Text(text, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
   }
 }
 
@@ -308,7 +296,7 @@ private fun SettingRow(title: String, body: String, checked: Boolean, onChange: 
     verticalAlignment = Alignment.CenterVertically,
   ) {
     Column(Modifier.weight(1f)) {
-      Text(title, style = MaterialTheme.typography.bodyLarge)
+      Text(title, style = MaterialTheme.typography.titleSmall)
       Spacer(Modifier.height(2.dp))
       Text(body, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }

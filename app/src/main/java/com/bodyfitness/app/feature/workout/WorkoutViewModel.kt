@@ -184,14 +184,23 @@ constructor(
     rest.value = null
   }
 
+  private val _celebrating = MutableStateFlow(false)
+  /** True once a workout with sets in it has been finished here: the screen celebrates before it closes. */
+  val celebrating: StateFlow<Boolean> = _celebrating.asStateFlow()
+
   /** Ends the workout; one with nothing logged is discarded. */
   fun finish() {
     val id = sessionId.value ?: return
     viewModelScope.launch {
-      training.finish(id)
+      val kept = training.finish(id)
       rest.value = null
-      _closed.value = true
+      if (kept) _celebrating.value = true else _closed.value = true
     }
+  }
+
+  /** The celebration has been seen. */
+  fun closeCelebration() {
+    _closed.value = true
   }
 
   fun delete() {

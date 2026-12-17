@@ -5,21 +5,30 @@ import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.ui.Alignment
+import androidx.compose.foundation.layout.fillMaxWidth
+import com.bodyfitness.app.feature.common.AppIcons
+import com.bodyfitness.app.theme.Brand
+import com.bodyfitness.app.theme.ButtonLabel
+import com.bodyfitness.app.ui.ChunkyButton
+import com.bodyfitness.app.ui.ChunkyDialog
+import com.bodyfitness.app.ui.ChunkyStyle
+import com.bodyfitness.app.ui.IconBadge
+import com.bodyfitness.app.ui.MascotMood
+import com.bodyfitness.app.ui.Pill
+import com.bodyfitness.app.ui.popIn
+import com.bodyfitness.app.ui.pulse
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -74,6 +83,7 @@ fun HealthScreen(onBack: () -> Unit, viewModel: HealthViewModel = hiltViewModel(
       Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),
       verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+      IconBadge(AppIcons.Heart, Brand.colors.berry, Modifier.align(Alignment.CenterHorizontally).popIn(), size = 72.dp)
       Text(
         "Health Connect is where your phone, watch and other apps keep steps, sleep, heart rate and workouts. " +
           "BodyFitness can read them to show your activity next to your training and food, and so your coach can take them into account.",
@@ -90,22 +100,22 @@ fun HealthScreen(onBack: () -> Unit, viewModel: HealthViewModel = hiltViewModel(
         HealthStatus.UNAVAILABLE -> Text("This phone does not have Health Connect, so there is nothing to connect to.", style = MaterialTheme.typography.titleMedium)
         HealthStatus.NEEDS_UPDATE -> {
           Text("Health Connect needs to be installed or updated first.", style = MaterialTheme.typography.titleMedium)
-          Button(onClick = { openStore(context) }) { Text("Open in Play Store") }
+          ChunkyButton("Open in Play Store", { openStore(context) }, Modifier.fillMaxWidth(), accent = Brand.colors.berry)
         }
         HealthStatus.NOT_CONNECTED -> {
-          Text("Not connected", style = MaterialTheme.typography.titleMedium)
-          Button(onClick = { request.launch(viewModel.permissions) }, enabled = !busy) { Text("Connect") }
+          Pill("Not connected", Brand.colors.sun)
+          ChunkyButton("Connect", { request.launch(viewModel.permissions) }, Modifier.fillMaxWidth().pulse(!busy), accent = Brand.colors.berry, enabled = !busy)
           if (declined) {
             Text(
               "Nothing was allowed. If the request no longer appears, open Health Connect and allow BodyFitness under app permissions.",
               style = MaterialTheme.typography.bodyMedium,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            OutlinedButton(onClick = { openHealthConnect(context) }) { Text("Open Health Connect") }
+            ChunkyButton("Open Health Connect", { openHealthConnect(context) }, Modifier.fillMaxWidth(), accent = Brand.colors.berry, style = ChunkyStyle.OUTLINE)
           }
         }
         HealthStatus.HANDING_BACK -> {
-          Text("Disconnected", style = MaterialTheme.typography.titleMedium)
+          Pill("Disconnected", Brand.colors.sun)
           Text(
             "BodyFitness has stopped reading and deleted its copy. Android takes the access itself back shortly after you leave the app; " +
               "you can connect again after that.",
@@ -114,7 +124,7 @@ fun HealthScreen(onBack: () -> Unit, viewModel: HealthViewModel = hiltViewModel(
           )
         }
         HealthStatus.CONNECTED -> {
-          Text("Connected", style = MaterialTheme.typography.titleMedium)
+          Pill("Connected", Brand.colors.mint, Modifier.popIn(), filled = true)
           Text(
             when {
               busy -> "Reading…"
@@ -124,38 +134,34 @@ fun HealthScreen(onBack: () -> Unit, viewModel: HealthViewModel = hiltViewModel(
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
-          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = viewModel::syncNow, enabled = !busy) { Text("Read now") }
-            OutlinedButton(onClick = { openHealthConnect(context) }) { Text("Choose what is shared") }
+          ChunkyButton("Read now", viewModel::syncNow, Modifier.fillMaxWidth(), accent = Brand.colors.mint, enabled = !busy)
+          ChunkyButton("Choose what is shared", { openHealthConnect(context) }, Modifier.fillMaxWidth(), accent = Brand.colors.mint, style = ChunkyStyle.OUTLINE)
+          TextButton(onClick = { confirmingDisconnect = true }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+            Text("DISCONNECT", style = ButtonLabel, color = MaterialTheme.colorScheme.error)
           }
-          TextButton(onClick = { confirmingDisconnect = true }, enabled = !busy) { Text("Disconnect", color = MaterialTheme.colorScheme.error) }
         }
       }
     }
   }
 
   if (confirmingDisconnect) {
-    AlertDialog(
-      onDismissRequest = { confirmingDisconnect = false },
-      title = { Text("Disconnect Health Connect?") },
-      text = {
-        Text(
-          "BodyFitness gives its access back and deletes its copy of your steps, sleep and heart rate. " +
-            "Weigh-ins that came from Health Connect stay in your weight history. Nothing in Health Connect itself is changed."
-        )
+    ChunkyDialog(
+      title = "Disconnect Health Connect?",
+      confirmLabel = "Disconnect",
+      onConfirm = {
+        confirmingDisconnect = false
+        viewModel.disconnect()
       },
-      confirmButton = {
-        TextButton(
-          onClick = {
-            confirmingDisconnect = false
-            viewModel.disconnect()
-          }
-        ) {
-          Text("Disconnect")
-        }
-      },
-      dismissButton = { TextButton(onClick = { confirmingDisconnect = false }) { Text("Cancel") } },
-    )
+      onDismiss = { confirmingDisconnect = false },
+      accent = Brand.colors.berry,
+      mascot = MascotMood.WORRIED,
+    ) {
+      Text(
+        "BodyFitness gives its access back and deletes its copy of your steps, sleep and heart rate. " +
+          "Weigh-ins that came from Health Connect stay in your weight history. Nothing in Health Connect itself is changed.",
+        style = MaterialTheme.typography.bodyMedium,
+      )
+    }
   }
 }
 

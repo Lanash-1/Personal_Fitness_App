@@ -23,15 +23,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -58,6 +53,26 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.bodyfitness.app.domain.Reminder
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.filled.Notifications
+import com.bodyfitness.app.feature.common.AppIcons
+import com.bodyfitness.app.theme.Brand
+import com.bodyfitness.app.theme.ButtonLabel
+import com.bodyfitness.app.ui.AccentCard
+import com.bodyfitness.app.ui.ChunkyButton
+import com.bodyfitness.app.ui.ChunkyCard
+import com.bodyfitness.app.ui.ChunkyStyle
+import com.bodyfitness.app.ui.IconBadge
+import com.bodyfitness.app.ui.Mascot
+import com.bodyfitness.app.ui.MascotMood
+import com.bodyfitness.app.ui.SelectChip
+import com.bodyfitness.app.ui.enter
+import com.bodyfitness.app.ui.popIn
 import com.bodyfitness.app.domain.ReminderKind
 import java.time.DayOfWeek
 import java.time.LocalTime
@@ -116,19 +131,17 @@ fun RemindersScreen(onBack: () -> Unit, viewModel: RemindersViewModel = hiltView
     ) {
       val list = reminders ?: return@Column
       if (!allowed && list.any { it.enabled }) {
-        ElevatedCard(colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
-          Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(
-              "Notifications are off for BodyFitness, so your reminders cannot show.",
-              style = MaterialTheme.typography.bodyMedium,
-              color = MaterialTheme.colorScheme.onErrorContainer,
-            )
-            Button(onClick = allow) { Text("Allow notifications") }
+        AccentCard(Brand.colors.berry, Modifier.fillMaxWidth().popIn(), soft = true, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+          Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Mascot(MascotMood.WORRIED, Modifier.size(56.dp))
+            Text("Notifications are off for BodyFitness, so your reminders cannot show.", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
           }
+          ChunkyButton("Allow notifications", allow, Modifier.fillMaxWidth(), accent = Brand.colors.berry, compact = true)
         }
       }
-      for (reminder in list) {
+      list.forEachIndexed { index, reminder ->
         ReminderCard(
+          modifier = Modifier.enter(index),
           reminder = reminder,
           onEnabled = { on ->
             viewModel.setEnabled(reminder.kind, on)
@@ -152,7 +165,14 @@ fun RemindersScreen(onBack: () -> Unit, viewModel: RemindersViewModel = hiltView
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ReminderCard(reminder: Reminder, onEnabled: (Boolean) -> Unit, onTime: (LocalTime) -> Unit, onDay: (DayOfWeek) -> Unit, onSample: () -> Unit) {
+private fun ReminderCard(
+  reminder: Reminder,
+  onEnabled: (Boolean) -> Unit,
+  onTime: (LocalTime) -> Unit,
+  onDay: (DayOfWeek) -> Unit,
+  onSample: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
   val context = LocalContext.current
   val twentyFourHour = remember { DateFormat.is24HourFormat(context) }
   var picking by rememberSaveable { mutableStateOf(false) }
@@ -162,13 +182,14 @@ private fun ReminderCard(reminder: Reminder, onEnabled: (Boolean) -> Unit, onTim
       ReminderKind.CHECK_IN -> "Daily check-in" to "The day's food and training in one line. Tap it to go over the day with your coach."
     }
 
-  OutlinedCard {
-    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+  val accent = if (reminder.kind == ReminderKind.WORKOUT) Brand.colors.ember else Brand.colors.sun
+  ChunkyCard(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
       Row(
         Modifier.fillMaxWidth().toggleable(value = reminder.enabled, role = Role.Switch, onValueChange = onEnabled),
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
         verticalAlignment = Alignment.CenterVertically,
       ) {
+        IconBadge(if (reminder.kind == ReminderKind.WORKOUT) AppIcons.Dumbbell else Icons.Filled.Notifications, accent)
         Column(Modifier.weight(1f)) {
           Text(title, style = MaterialTheme.typography.titleMedium)
           Text(detail, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -176,19 +197,20 @@ private fun ReminderCard(reminder: Reminder, onEnabled: (Boolean) -> Unit, onTim
         // The whole row is the switch, so the label is read out with it.
         Switch(checked = reminder.enabled, onCheckedChange = null)
       }
-      if (reminder.enabled) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-          Text("Time", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-          TextButton(onClick = { picking = true }) { Text(formatTime(reminder.time, twentyFourHour), style = MaterialTheme.typography.titleMedium) }
-        }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-          for (day in DayOfWeek.entries) {
-            FilterChip(selected = day in reminder.days, onClick = { onDay(day) }, label = { Text(day.getDisplayName(TextStyle.SHORT, Locale.ENGLISH)) })
+      AnimatedVisibility(reminder.enabled, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+          Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Time", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+            ChunkyButton(formatTime(reminder.time, twentyFourHour), { picking = true }, accent = accent, style = ChunkyStyle.OUTLINE, compact = true, icon = AppIcons.Timer)
           }
+          FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            for (day in DayOfWeek.entries) {
+              SelectChip(day.getDisplayName(TextStyle.SHORT, Locale.ENGLISH), selected = day in reminder.days, onClick = { onDay(day) }, multiple = true, accent = accent)
+            }
+          }
+          TextButton(onClick = onSample) { Text("SEND A TEST NOW", style = ButtonLabel, color = accent.text) }
         }
-        TextButton(onClick = onSample) { Text("Send a test now") }
       }
-    }
   }
 
   if (picking) {

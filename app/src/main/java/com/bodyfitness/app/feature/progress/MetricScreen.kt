@@ -8,15 +8,21 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import com.bodyfitness.app.theme.Brand
+import com.bodyfitness.app.ui.ChunkyButton
+import com.bodyfitness.app.ui.ChunkyCard
+import com.bodyfitness.app.ui.Mascot
+import com.bodyfitness.app.ui.MascotMood
+import com.bodyfitness.app.ui.Pill
+import com.bodyfitness.app.ui.enter
+import com.bodyfitness.app.ui.popIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -69,7 +75,7 @@ fun MetricScreen(type: MetricType, onBack: () -> Unit, viewModel: MetricViewMode
       )
     },
     floatingActionButton = {
-      ExtendedFloatingActionButton(onClick = { adding = true }, icon = { Icon(Icons.Filled.Add, contentDescription = null) }, text = { Text("Add") })
+      ChunkyButton("Add", { adding = true }, accent = Brand.colors.sky, icon = Icons.Filled.Add, modifier = Modifier.popIn(200))
     },
   ) { padding ->
     if (state.loading) return@Scaffold
@@ -81,6 +87,7 @@ fun MetricScreen(type: MetricType, onBack: () -> Unit, viewModel: MetricViewMode
       if (state.entries.isEmpty()) {
         item {
           Column(Modifier.padding(vertical = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Mascot(MascotMood.THINKING, Modifier.size(100.dp))
             Text("Nothing recorded yet", style = MaterialTheme.typography.titleMedium)
             Text(type.howTo, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text("Once a week or once a fortnight is plenty.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -92,7 +99,7 @@ fun MetricScreen(type: MetricType, onBack: () -> Unit, viewModel: MetricViewMode
       }
       items(state.entries, key = { it.id }) { entry ->
         EntryRow(type, entry, previous = state.entries.getOrNull(state.entries.indexOf(entry) + 1), onClick = { editing = entry.id })
-        HorizontalDivider()
+        HorizontalDivider(color = Brand.colors.cardBorder, thickness = 2.dp)
       }
     }
   }
@@ -136,8 +143,7 @@ fun MetricScreen(type: MetricType, onBack: () -> Unit, viewModel: MetricViewMode
 private fun ChartCard(type: MetricType, points: List<TrendPoint>) {
   var selected by remember { mutableStateOf<LocalDate?>(null) }
   val smoothed = type == MetricType.WEIGHT_KG
-  Card(Modifier.fillMaxWidth().padding(bottom = 8.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
-    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+  ChunkyCard(Modifier.fillMaxWidth().padding(bottom = 8.dp).enter(0), verticalArrangement = Arrangement.spacedBy(8.dp)) {
       ChartKey(points.firstOrNull { it.date == selected }, unit = type.unit, showTrend = smoothed)
       TrendChart(
         points = points,
@@ -148,7 +154,6 @@ private fun ChartCard(type: MetricType, points: List<TrendPoint>) {
           "${type.title} chart. ${points.size} entries from ${points.first().date.format(DAY)} to ${points.last().date.format(DAY)}, " +
             "from ${formatDecimal(points.first().value)} to ${formatDecimal(points.last().value)} ${type.unit}.",
       )
-    }
   }
 }
 
@@ -162,7 +167,7 @@ private fun EntryRow(type: MetricType, entry: Measurement, previous: Measurement
         Text(notes.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
       }
     }
-    Text(formatMeasure(type, entry.value), style = MaterialTheme.typography.titleMedium)
+    Pill(formatMeasure(type, entry.value), Brand.colors.sky)
   }
 }
 

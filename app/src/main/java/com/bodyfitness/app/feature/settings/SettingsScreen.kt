@@ -13,14 +13,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.AddCircle
-import androidx.compose.material.icons.filled.Face
-import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -38,6 +35,17 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.size
+import com.bodyfitness.app.feature.common.AppIcons
+import com.bodyfitness.app.theme.Accent
+import com.bodyfitness.app.theme.Brand
+import com.bodyfitness.app.ui.ChunkyCard
+import com.bodyfitness.app.ui.IconBadge
+import com.bodyfitness.app.ui.Mascot
+import com.bodyfitness.app.ui.MascotMood
+import com.bodyfitness.app.ui.SectionLabel
+import com.bodyfitness.app.ui.enter
 import com.bodyfitness.app.BuildConfig
 import kotlinx.coroutines.launch
 
@@ -66,22 +74,37 @@ fun SettingsScreen(
       )
     }
   ) { padding ->
-    Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState())) {
-      Entry(Icons.Filled.Person, "Profile and goal", "Your details, goal, training and food preferences", onOpenProfile)
-      Entry(Icons.Filled.Face, "Coach model", "Download, switch or remove the model the coach runs on", onOpenModels)
-      Entry(Icons.Filled.Info, "Coach notes", "What the coach keeps in mind about you", onOpenNotes)
-      Entry(Icons.Filled.Favorite, "Health Connect", "Steps, sleep and heart rate from your phone and watch", onOpenHealth)
-      Entry(Icons.Filled.Notifications, "Reminders", "A nudge to train and a daily check-in", onOpenReminders)
-      Entry(Icons.Filled.AddCircle, "Home screen widget", "Today's calories, protein and next workout at a glance") {
-        // The home screen asks the user itself; only where it cannot is there something to say.
-        if (!viewModel.addWidget()) {
-          scope.launch { snackbar.showSnackbar("Add it from your home screen: touch and hold an empty spot, choose Widgets, then BodyFitness.") }
-        }
+    val colors = Brand.colors
+    Column(
+      Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp),
+      verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+      SectionLabel("You", Modifier.padding(start = 4.dp, top = 4.dp))
+      ChunkyCard(Modifier.fillMaxWidth().enter(0), contentPadding = PaddingValues(vertical = 6.dp)) {
+        Entry(Icons.Filled.Person, colors.ember, "Profile and goal", "Your details, goal, training and food preferences", onOpenProfile)
+        Entry(Icons.Filled.Notifications, colors.sun, "Reminders", "A nudge to train and a daily check-in", onOpenReminders)
+        Entry(AppIcons.Heart, colors.berry, "Health Connect", "Steps, sleep and heart rate from your phone and watch", onOpenHealth)
       }
-      Entry(Icons.Filled.Refresh, "Backup and restore", "Save everything to a file, or bring it back", onOpenBackup)
-      HorizontalDivider(Modifier.padding(vertical = 8.dp))
-      Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-        Text("About", style = MaterialTheme.typography.titleSmall)
+      SectionLabel("Coach", Modifier.padding(start = 4.dp))
+      ChunkyCard(Modifier.fillMaxWidth().enter(1), contentPadding = PaddingValues(vertical = 6.dp)) {
+        Entry(AppIcons.Kettlebell, colors.grape, "Coach model", "Download, switch or remove the model the coach runs on", onOpenModels)
+        Entry(Icons.Filled.Info, colors.sky, "Coach notes", "What the coach keeps in mind about you", onOpenNotes)
+      }
+      SectionLabel("App", Modifier.padding(start = 4.dp))
+      ChunkyCard(Modifier.fillMaxWidth().enter(2), contentPadding = PaddingValues(vertical = 6.dp)) {
+        Entry(Icons.Filled.AddCircle, colors.mint, "Home screen widget", "Today's calories, protein and next workout at a glance") {
+          // The home screen asks the user itself; only where it cannot is there something to say.
+          if (!viewModel.addWidget()) {
+            scope.launch { snackbar.showSnackbar("Add it from your home screen: touch and hold an empty spot, choose Widgets, then BodyFitness.") }
+          }
+        }
+        Entry(Icons.Filled.Refresh, colors.sky, "Backup and restore", "Save everything to a file, or bring it back", onOpenBackup)
+      }
+      Column(Modifier.padding(horizontal = 4.dp, vertical = 8.dp).enter(3)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+          Mascot(MascotMood.HAPPY, Modifier.size(56.dp))
+          Text("About", style = MaterialTheme.typography.titleMedium)
+        }
         Text(
           "BodyFitness ${BuildConfig.VERSION_NAME}\n\n" +
             "Your profile, logs and conversations are stored on this phone, and the app sends them nowhere. It goes online " +
@@ -91,7 +114,8 @@ fun SettingsScreen(
             "Voice typing is done by your phone: on the phone itself where it can, otherwise by its speech service, " +
             "which the app tells you before the first use.\n\n" +
             "The coach gives general fitness guidance, not medical advice. For pain, injury, illness or " +
-            "medication, see a doctor.",
+            "medication, see a doctor.\n\n" +
+            "Text is set in Nunito, copyright 2014 The Nunito Project Authors, under the SIL Open Font License 1.1.",
           style = MaterialTheme.typography.bodyMedium,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
           modifier = Modifier.padding(top = 8.dp),
@@ -102,15 +126,15 @@ fun SettingsScreen(
 }
 
 @Composable
-private fun Entry(icon: ImageVector, title: String, detail: String, onClick: () -> Unit) {
+private fun Entry(icon: ImageVector, accent: Accent, title: String, detail: String, onClick: () -> Unit) {
   Row(
-    Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).padding(horizontal = 16.dp, vertical = 14.dp),
-    horizontalArrangement = Arrangement.spacedBy(16.dp),
+    Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).padding(horizontal = 14.dp, vertical = 10.dp),
+    horizontalArrangement = Arrangement.spacedBy(14.dp),
     verticalAlignment = Alignment.CenterVertically,
   ) {
-    Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    IconBadge(icon, accent, size = 42.dp)
     Column(Modifier.weight(1f)) {
-      Text(title, style = MaterialTheme.typography.bodyLarge)
+      Text(title, style = MaterialTheme.typography.titleSmall)
       Text(detail, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
     Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)

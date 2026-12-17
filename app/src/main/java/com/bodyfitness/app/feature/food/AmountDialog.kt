@@ -1,17 +1,19 @@
 package com.bodyfitness.app.feature.food
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.FilledTonalIconButton
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -23,8 +25,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.bodyfitness.app.domain.MealType
@@ -35,6 +37,12 @@ import com.bodyfitness.app.feature.common.formatDecimal
 import com.bodyfitness.app.feature.common.formatKcal
 import com.bodyfitness.app.feature.common.title
 import com.bodyfitness.app.feature.profile.ProfileDraft
+import com.bodyfitness.app.theme.Brand
+import com.bodyfitness.app.ui.ChunkyDialog
+import com.bodyfitness.app.ui.ChunkyIconButton
+import com.bodyfitness.app.ui.SectionLabel
+import com.bodyfitness.app.ui.SelectChip
+import com.bodyfitness.app.ui.shake
 
 /**
  * Asks how much of a food was eaten, in which measure, at which meal. Used both to add a food
@@ -68,75 +76,82 @@ fun AmountDialog(
   var meal by remember { mutableStateOf(initialMeal) }
   val quantity = ProfileDraft.parseNumber(text)
   val weighing = portion.grams == 1.0 && !portion.nominal
+  val haptics = LocalHapticFeedback.current
+  val colors = Brand.colors
 
   fun step(direction: Int) {
     val size = if (weighing) 10.0 else 0.5
     val next = ((quantity ?: 0.0) + direction * size).coerceAtLeast(size)
+    haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
     text = formatAmount(next)
   }
 
-  AlertDialog(
-    onDismissRequest = onDismiss,
-    title = { Text(title) },
-    text = {
-      Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-          for (choice in (choices + portion).distinctBy { it.name }) {
-            FilterChip(
-              selected = choice.name == portion.name,
-              onClick = {
-                // Switching to or from the scale keeps the weight; between measures, the count.
-                val grams = quantity?.let { it * portion.grams }
-                if (grams != null && (choice.grams == 1.0 && !choice.nominal) != weighing) text = formatAmount(grams / choice.grams)
-                portion = choice
-              },
-              label = {
-                Text(
-                  when {
-                    choice.nominal -> choice.name
-                    choice.grams == 1.0 -> "grams"
-                    else -> "${choice.name} (${formatAmount(choice.grams)} g)"
-                  }
-                )
-              },
-            )
-          }
-        }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-          FilledTonalIconButton(onClick = { step(-1) }, modifier = Modifier.semantics { contentDescription = "Less" }) { Text("−", style = MaterialTheme.typography.titleLarge) }
-          OutlinedTextField(
-            value = text,
-            onValueChange = { text = it.take(7) },
-            label = { Text(if (weighing) "Grams" else "How many") },
-            singleLine = true,
-            isError = error != null,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-            modifier = Modifier.weight(1f),
-          )
-          FilledTonalIconButton(onClick = { step(1) }, modifier = Modifier.semantics { contentDescription = "More" }) { Text("+", style = MaterialTheme.typography.titleLarge) }
-        }
-        val total = per100g * ((quantity ?: 0.0) * portion.grams / 100.0)
-        Column {
-          Text("${formatKcal(total.kcal)} kcal", style = MaterialTheme.typography.headlineSmall)
-          Text(
-            "Protein ${formatDecimal(total.proteinG)} g · Carbs ${formatDecimal(total.carbsG)} g · Fat ${formatDecimal(total.fatG)} g",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-          )
-        }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-          for (choice in MealType.entries) {
-            FilterChip(selected = meal == choice, onClick = { meal = choice }, label = { Text(choice.title) })
-          }
-        }
-        error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
-        note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-        if (removeLabel != null) {
-          TextButton(onClick = onRemove, modifier = Modifier.fillMaxWidth()) { Text(removeLabel, color = MaterialTheme.colorScheme.error) }
-        }
+  ChunkyDialog(
+    title = title,
+    confirmLabel = confirmLabel,
+    onConfirm = { onConfirm(quantity, portion, meal) },
+    onDismiss = onDismiss,
+    accent = colors.mint,
+    extra =
+      if (removeLabel != null) {
+        { TextButton(onClick = onRemove, modifier = Modifier.fillMaxWidth()) { Text(removeLabel, color = MaterialTheme.colorScheme.error) } }
+      } else null,
+  ) {
+    SectionLabel("Measure")
+    FlowRow(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+      for (choice in (choices + portion).distinctBy { it.name }) {
+        SelectChip(
+          text =
+            when {
+              choice.nominal -> choice.name
+              choice.grams == 1.0 -> "grams"
+              else -> "${choice.name} (${formatAmount(choice.grams)} g)"
+            },
+          selected = choice.name == portion.name,
+          onClick = {
+            // Switching to or from the scale keeps the weight; between measures, the count.
+            val grams = quantity?.let { it * portion.grams }
+            if (grams != null && (choice.grams == 1.0 && !choice.nominal) != weighing) text = formatAmount(grams / choice.grams)
+            portion = choice
+          },
+          accent = colors.mint,
+        )
       }
-    },
-    confirmButton = { TextButton(onClick = { onConfirm(quantity, portion, meal) }) { Text(confirmLabel) } },
-    dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
-  )
+    }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+      ChunkyIconButton(onClick = { step(-1) }, contentDescription = "Less", accent = colors.mint, size = 48.dp) {
+        Text("−", style = MaterialTheme.typography.titleLarge, color = LocalContentColor.current)
+      }
+      OutlinedTextField(
+        value = text,
+        onValueChange = { text = it.take(7) },
+        label = { Text(if (weighing) "Grams" else "How many") },
+        singleLine = true,
+        isError = error != null,
+        textStyle = MaterialTheme.typography.titleLarge,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+        modifier = Modifier.weight(1f),
+      )
+      ChunkyIconButton(onClick = { step(1) }, contentDescription = "More", accent = colors.mint, size = 48.dp) {
+        Text("+", style = MaterialTheme.typography.titleLarge, color = LocalContentColor.current)
+      }
+    }
+    val total = per100g * ((quantity ?: 0.0) * portion.grams / 100.0)
+    Column(Modifier.fillMaxWidth()) {
+      AnimatedContent(targetState = formatKcal(total.kcal), transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(100)) }, label = "kcal") {
+        Text("$it kcal", style = MaterialTheme.typography.headlineSmall, color = colors.ember.text)
+      }
+      Text(
+        "Protein ${formatDecimal(total.proteinG)} g · Carbs ${formatDecimal(total.carbsG)} g · Fat ${formatDecimal(total.fatG)} g",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+    }
+    SectionLabel("Meal")
+    FlowRow(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+      for (choice in MealType.entries) SelectChip(choice.title, selected = meal == choice, onClick = { meal = choice }, accent = colors.mint)
+    }
+    error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.shake(it)) }
+    note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+  }
 }

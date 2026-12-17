@@ -1,14 +1,11 @@
 package com.bodyfitness.app.feature.history
 
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -27,6 +24,16 @@ import androidx.lifecycle.viewModelScope
 import com.bodyfitness.app.data.TrainingRepository
 import com.bodyfitness.app.domain.WorkoutSession
 import com.bodyfitness.app.feature.common.WorkoutRow
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.itemsIndexed
+import com.bodyfitness.app.ui.ChunkyCard
+import com.bodyfitness.app.ui.Mascot
+import com.bodyfitness.app.ui.MascotMood
+import com.bodyfitness.app.ui.enter
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.flow.SharingStarted
@@ -62,14 +69,20 @@ fun HistoryScreen(onBack: () -> Unit, onOpenWorkout: (Long) -> Unit, viewModel: 
     when {
       list == null -> Unit
       list.isEmpty() ->
-        Box(Modifier.fillMaxSize().padding(padding).padding(24.dp), contentAlignment = Alignment.Center) {
+        Column(
+          Modifier.fillMaxSize().padding(padding).padding(24.dp),
+          horizontalAlignment = Alignment.CenterHorizontally,
+          verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
+        ) {
+          Mascot(MascotMood.SLEEPY, Modifier.size(120.dp))
           Text("Workouts you finish appear here.", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
       else ->
-        LazyColumn(Modifier.fillMaxSize().padding(padding)) {
-          items(list, key = { it.id }) { session ->
-            WorkoutRow(session, onClick = { onOpenWorkout(session.id) })
-            HorizontalDivider()
+        LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+          itemsIndexed(list, key = { _, session -> session.id }) { index, session ->
+            ChunkyCard(Modifier.fillMaxWidth().enter(index.coerceAtMost(6)), contentPadding = PaddingValues(vertical = 4.dp)) {
+              WorkoutRow(session, onClick = { onOpenWorkout(session.id) })
+            }
           }
         }
     }

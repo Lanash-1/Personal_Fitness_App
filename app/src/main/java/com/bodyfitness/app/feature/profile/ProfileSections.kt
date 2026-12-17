@@ -1,30 +1,22 @@
 package com.bodyfitness.app.feature.profile
 
-import androidx.compose.foundation.BorderStroke
+import com.bodyfitness.app.ui.SelectChip
+import com.bodyfitness.app.ui.SelectTile
+import androidx.compose.foundation.layout.Row
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButton
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
@@ -124,7 +116,7 @@ fun TrainingSection(draft: ProfileDraft, onChange: (ProfileDraft) -> Unit) {
     }
     if (draft.place == TrainingPlace.HOME || draft.place == TrainingPlace.BOTH) {
       Field("Equipment at home", "Pick what you have. With none, workouts use your body weight.") {
-        Chips(Equipment.entries, draft.homeEquipment, { it.title }) { item ->
+        Chips(Equipment.entries, draft.homeEquipment, { it.title }, multiple = true) { item ->
           val updated = if (item in draft.homeEquipment) draft.homeEquipment - item else draft.homeEquipment + item
           onChange(draft.copy(homeEquipment = updated))
         }
@@ -145,7 +137,7 @@ fun FoodSection(draft: ProfileDraft, onChange: (ProfileDraft) -> Unit) {
 private fun Field(label: String, hint: String? = null, content: @Composable () -> Unit) {
   Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
     Column {
-      Text(label, style = MaterialTheme.typography.titleSmall)
+      Text(label, style = MaterialTheme.typography.titleMedium)
       if (hint != null) Text(hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
     content()
@@ -179,18 +171,11 @@ private fun NumberField(
   )
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun <T> Segmented(options: List<T>, selected: T?, label: (T) -> String, onSelect: (T) -> Unit) {
-  SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-    options.forEachIndexed { index, option ->
-      SegmentedButton(
-        selected = option == selected,
-        onClick = { onSelect(option) },
-        shape = SegmentedButtonDefaults.itemShape(index = index, count = options.size),
-      ) {
-        Text(label(option), maxLines = 1)
-      }
+  Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    for (option in options) {
+      SelectChip(label(option), selected = option == selected, onClick = { onSelect(option) }, modifier = Modifier.weight(1f))
     }
   }
 }
@@ -204,23 +189,12 @@ private fun <T> ChoiceList(
   detail: (T) -> String,
   onSelect: (T) -> Unit,
 ) {
-  Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+  Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
     for (option in options) {
-      val isSelected = option == selected
-      Surface(
-        shape = MaterialTheme.shapes.medium,
-        color = if (isSelected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface,
-        border =
-          BorderStroke(1.dp, if (isSelected) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier.fillMaxWidth().selectable(selected = isSelected, role = Role.RadioButton, onClick = { onSelect(option) }),
-      ) {
-        Row(Modifier.padding(horizontal = 12.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-          // Decorative: the whole row is the radio button.
-          RadioButton(selected = isSelected, onClick = null)
-          Column(Modifier.padding(start = 12.dp)) {
-            Text(title(option), style = MaterialTheme.typography.bodyLarge)
-            Text(detail(option), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-          }
+      SelectTile(selected = option == selected, onClick = { onSelect(option) }, modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.weight(1f)) {
+          Text(title(option), style = MaterialTheme.typography.titleMedium)
+          Text(detail(option), style = MaterialTheme.typography.bodySmall, color = LocalContentColor.current.copy(alpha = 0.75f))
         }
       }
     }
@@ -229,10 +203,10 @@ private fun <T> ChoiceList(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun <T> Chips(options: List<T>, selected: Set<T>, label: (T) -> String, onToggle: (T) -> Unit) {
-  FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+private fun <T> Chips(options: List<T>, selected: Set<T>, label: (T) -> String, multiple: Boolean = false, onToggle: (T) -> Unit) {
+  FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
     for (option in options) {
-      FilterChip(selected = option in selected, onClick = { onToggle(option) }, label = { Text(label(option)) })
+      SelectChip(label(option), selected = option in selected, onClick = { onToggle(option) }, multiple = multiple)
     }
   }
 }

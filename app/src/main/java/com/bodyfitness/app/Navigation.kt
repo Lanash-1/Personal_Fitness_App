@@ -1,5 +1,11 @@
 package com.bodyfitness.app
 
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -100,6 +106,19 @@ private fun AppNavigation(requestedSection: String?, onSectionShown: () -> Unit)
     onBack = back,
     // Gives every screen its own saved state and its own ViewModel scope.
     entryDecorators = listOf(rememberSaveableStateHolderNavEntryDecorator(), rememberViewModelStoreNavEntryDecorator()),
+    // A new page slides in from the right over the one it came from; going back slides it away.
+    transitionSpec = {
+      (slideInHorizontally(tween(PAGE_MILLIS)) { it } + fadeIn(tween(PAGE_MILLIS / 2))) togetherWith
+        (slideOutHorizontally(tween(PAGE_MILLIS)) { -it / 4 } + fadeOut(tween(PAGE_MILLIS)))
+    },
+    popTransitionSpec = {
+      (slideInHorizontally(tween(PAGE_MILLIS)) { -it / 4 } + fadeIn(tween(PAGE_MILLIS))) togetherWith
+        (slideOutHorizontally(tween(PAGE_MILLIS)) { it } + fadeOut(tween(PAGE_MILLIS)))
+    },
+    predictivePopTransitionSpec = {
+      (slideInHorizontally(tween(PAGE_MILLIS)) { -it / 4 } + fadeIn(tween(PAGE_MILLIS))) togetherWith
+        (slideOutHorizontally(tween(PAGE_MILLIS)) { it } + fadeOut(tween(PAGE_MILLIS)))
+    },
     entryProvider =
       entryProvider {
         entry<MainKey> {
@@ -147,3 +166,5 @@ private fun AppNavigation(requestedSection: String?, onSectionShown: () -> Unit)
       },
   )
 }
+
+private const val PAGE_MILLIS = 320

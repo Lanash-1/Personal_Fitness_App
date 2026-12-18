@@ -1415,4 +1415,60 @@ class CoachOrchestratorTest {
     assertEquals(2, engine.sessions.size)
     assertEquals(1, engine.sessions.last().images.count { it != null })
   }
+
+  /** Stands in for the real food tool, which undoes what was picked for a photo. */
+  private class FoodLog : CoachTool {
+    val undone = mutableListOf<String>()
+    override val spec = ToolSpec("log_food", "Save food.", listOf(ToolParam("food", ParamType.STRING, "What was eaten")))
+    override val risk = ToolRisk.WRITE_LOW
+    override val profile = ToolProfile.LITE
+    override val label = "Saving your food"
+
+    override suspend fun execute(args: ToolArgs) = ToolOutcome(mapOf("saved" to true))
+
+    override suspend fun undo(receipt: String): UndoResult {
+      undone += receipt
+      return UndoResult(true, "Removed it from your food diary.")
+    }
+  }
+
+  @Test
+  fun `foods picked for a photo show under its reply with Undo, and the coach hears of them`() = runTest {
+    engine.makeReady(supportsImages = true)
+    val food = FoodLog()
+    val coach = orchestrator(setOf(logWeight, food))
+    engine.script += Step.Reply("- 1 puttu (not sure)")
+    coach.send("", CoachOrchestrator.Photo("photo-1.jpg", plate))
+    val reply = coach.transcript.value.last()
+
+    val account = "Saved to today's breakfast: 1 piece (120 g) of Puttu (283 kcal)."
+    coach.recordPicked(reply.id, ToolOutcome(mapOf("saved" to true), account = account, receipt = "41"))
+
+    val shown = coach.transcript.value.last().tools.single()
+    assertEquals(CoachOrchestrator.PHOTO_PICK, shown.name)
+    assertEquals(ToolActivity.Status.DONE, shown.status)
+    assertEquals(account, shown.note)
+    assertEquals(shown, journal.messages().last().tools.single())
+
+    // The next conversation is rebuilt from the transcript, with what was picked in it.
+    engine.script += Step.Reply("Good choice.")
+    coach.send("Thanks")
+    assertTrue(engine.configs.last().history.last().text.endsWith("[Then the user picked what they ate from the list. $account]"))
+
+    coach.undo(shown.actionId!!)
+    assertEquals(listOf("41"), food.undone)
+    assertEquals(ToolActivity.Status.UNDONE, coach.transcript.value.first { it.id == reply.id }.tools.single().status)
+  }
+
+  @Test
+  fun `a save that failed is not recorded as picked`() = runTest {
+    engine.makeReady(supportsImages = true)
+    val coach = orchestrator()
+    engine.script += Step.Reply("- 1 puttu (not sure)")
+    coach.send("", CoachOrchestrator.Photo("photo-1.jpg", plate))
+
+    coach.recordPicked(coach.transcript.value.last().id, ToolOutcome.error("Nothing saved."))
+
+    assertTrue(coach.transcript.value.last().tools.isEmpty())
+  }
 }

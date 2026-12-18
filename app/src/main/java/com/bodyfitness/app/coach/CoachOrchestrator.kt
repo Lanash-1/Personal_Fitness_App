@@ -322,6 +322,24 @@ constructor(
     }
   }
 
+  /**
+   * Shows under the photo reply [replyId] the foods the user picked for it and the app saved,
+   * as [outcome] tells them, with Undo; and tells the model, which only saw its own list.
+   */
+  suspend fun recordPicked(replyId: Long, outcome: ToolOutcome) {
+    if (!outcome.ok) return
+    withContext(dispatcher) {
+      mutex.withLock {
+        restore()
+        val said = outcome.account ?: "Saved."
+        val actionId = recorded(LOG_FOOD, PICKED_LABEL, outcome)
+        updateReply(replyId) { it.copy(tools = it.tools + ToolActivity(PHOTO_PICK, PICKED_LABEL, ToolActivity.Status.DONE, actionId, note = said)) }
+        persist(replyId)
+        tellModelLater(PICKED_SAID, said)
+      }
+    }
+  }
+
   private suspend fun persist(messageId: Long) {
     _transcript.value.firstOrNull { it.id == messageId }?.let { journal.save(it) }
   }
@@ -568,7 +586,9 @@ constructor(
         if (answer.error == null && answer.text.isNotBlank()) {
           // The picture is not replayed, only that there was one: the reply says what was in it.
           turns += ChatTurn(ChatRole.USER, if (question.photo != null) "$PHOTO_SENT ${question.text}".trim() else question.text)
-          turns += ChatTurn(ChatRole.ASSISTANT, answer.text)
+          // What the user then picked from the list is part of what happened.
+          val picked = answer.tools.filter { it.name == PHOTO_PICK && it.status == ToolActivity.Status.DONE }.mapNotNull { it.note }
+          turns += ChatTurn(ChatRole.ASSISTANT, (listOf(answer.text) + picked.map { "[Then the user picked what they ate from the list. $it]" }).joinToString("\n\n"))
         }
         index += 2
       } else {
@@ -619,8 +639,14 @@ constructor(
     const val PHOTO_NOTE =
       "[The user sent a photo of their food. List each food and drink you can see, one per line, starting with a dash and a rough amount. " +
         "Use the dish's Indian name only when you can tell what it is; otherwise describe it in a few words and add (not sure). " +
-        "If their message asks something, answer it in a sentence or two after the list. Then ask only: Shall I log this? " +
-        "No calories or advice. Nothing is saved yet: once the user confirms or corrects the list, save it with the food tool.]\n\n"
+        "If their message asks something, answer it in a sentence or two after the list. Ask nothing else: the app shows them your list to tick what they ate. " +
+        "No calories or advice. Nothing is saved yet: if they correct the list in words instead, save it with the food tool.]\n\n"
+    /** Marks what the user saved by picking foods for a photo, among a reply's tool activity. */
+    const val PHOTO_PICK = "photo_pick"
+    private const val PICKED_LABEL = "Saved from your photo"
+    private const val PICKED_SAID = "(Picked from the list what was in the photo.)"
+    /** The tool that undoes a food save. */
+    private const val LOG_FOOD = "log_food"
     /** Sent for a photo that came without words. */
     const val PHOTO_QUESTION = "What is on my plate?"
     /** Stands in for a photo when an earlier exchange is replayed. */

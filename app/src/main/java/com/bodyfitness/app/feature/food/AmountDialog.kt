@@ -68,6 +68,8 @@ fun AmountDialog(
   onDismiss: () -> Unit,
   removeLabel: String? = null,
   onRemove: () -> Unit = {},
+  /** False where the meal is chosen elsewhere, as for a whole plate at once. */
+  showMeal: Boolean = true,
 ) {
   // A food with no known weight is counted in its own servings only.
   val choices = remember(portions) { if (portions.any { it.grams == 1.0 || it.nominal }) portions else portions + Portion.GRAM }
@@ -147,9 +149,11 @@ fun AmountDialog(
         color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
     }
-    SectionLabel("Meal")
-    FlowRow(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-      for (choice in MealType.entries) SelectChip(choice.title, selected = meal == choice, onClick = { meal = choice }, accent = colors.mint)
+    if (showMeal) {
+      SectionLabel("Meal")
+      FlowRow(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        for (choice in MealType.entries) SelectChip(choice.title, selected = meal == choice, onClick = { meal = choice }, accent = colors.mint)
+      }
     }
     error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.shake(it)) }
     note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }

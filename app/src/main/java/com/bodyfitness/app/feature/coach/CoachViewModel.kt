@@ -7,7 +7,16 @@ import com.bodyfitness.app.coach.CoachMessage
 import com.bodyfitness.app.coach.CoachOrchestrator
 import com.bodyfitness.app.core.LaunchRequests
 import com.bodyfitness.app.core.SettingsStore
+import com.bodyfitness.app.coach.tools.LogFoodTool
 import com.bodyfitness.app.data.CoachPhotos
+import com.bodyfitness.app.data.FoodRepository
+import com.bodyfitness.app.data.NutritionRepository
+import com.bodyfitness.app.data.UserSnapshotSource
+import com.bodyfitness.app.domain.Food
+import com.bodyfitness.app.domain.FoodTaste
+import com.bodyfitness.app.domain.MealType
+import com.bodyfitness.app.domain.PlateReader
+import com.bodyfitness.app.domain.Portion
 import java.io.File
 import com.bodyfitness.app.llm.BackendPref
 import com.bodyfitness.app.llm.EngineState
@@ -23,6 +32,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 sealed interface CoachStatus {
@@ -50,6 +60,8 @@ data class CoachUiState(
   val generating: Boolean = false,
   /** The photo waiting to go with the next message. */
   val attached: PhotoDraft = PhotoDraft.None,
+  /** Foods to pick for the newest photo the coach described, under its reply. */
+  val plate: PlateDraft? = null,
 )
 
 sealed interface PhotoDraft {
@@ -72,6 +84,10 @@ constructor(
   private val settings: SettingsStore,
   private val launches: LaunchRequests,
   private val photos: CoachPhotos,
+  private val foods: FoodRepository,
+  private val nutrition: NutritionRepository,
+  private val user: UserSnapshotSource,
+  private val logFood: LogFoodTool,
 ) : ViewModel() {
 
   /** True once the user has agreed to voice typing going through the phone's speech service. */
@@ -85,10 +101,14 @@ constructor(
   private val status = MutableStateFlow<CoachStatus>(CoachStatus.Checking)
   private val generating = MutableStateFlow(false)
   private val attached = MutableStateFlow<PhotoDraft>(PhotoDraft.None)
+  private val plate = MutableStateFlow<PlateDraft?>(null)
 
   val uiState: StateFlow<CoachUiState> =
-    combine(status, orchestrator.transcript, generating, attached, ::CoachUiState)
+    combine(status, orchestrator.transcript, generating, attached, plate, ::CoachUiState)
       .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), CoachUiState())
+
+  /** What the user eats and may eat, for ordering the foods offered. */
+  private var taste = FoodTaste()
 
   private var loadJob: Job? = null
   private var replyJob: Job? = null
@@ -99,6 +119,19 @@ constructor(
     viewModelScope.launch {
       orchestrator.open()
       photos.prune(orchestrator.transcript.value.mapNotNull { it.photo }.toSet() + listOfNotNull((attached.value as? PhotoDraft.Ready)?.name))
+    }
+    // Once the coach has described a photo, its foods are offered to pick; once they are
+    // saved, or the coach saved them, the offer goes.
+    viewModelScope.launch {
+      orchestrator.transcript.collect { messages ->
+        val open = PlateDraft.openReply(messages)
+        if (open == null) {
+          plate.value = null
+        } else if (plate.value?.replyId != open.id) {
+          taste = FoodTaste(nutrition.recentFoodIds(), user.current()?.profile?.diet)
+          plate.value = PlateDraft.from(open.id, PlateReader(foods.index(), taste).read(open.text), nutrition.mealNow())
+        }
+      }
     }
     // The daily check-in was tapped: its question is asked once the coach can answer.
     viewModelScope.launch {
@@ -184,6 +217,31 @@ constructor(
 
   fun photoFile(name: String): File = photos.file(name)
 
+  /** Picks, or drops, one of the foods offered for a line of the photo's description. */
+  fun pickFood(row: Int, option: Int) = plate.update { it?.toggle(row, option) }
+
+  fun changeAmount(row: Int, quantity: Double, portion: Portion) = plate.update { it?.amount(row, quantity, portion) }
+
+  /** Puts a food the user searched for in [row], or in a row of its own when null. */
+  fun addFood(food: Food, row: Int?) = plate.update { it?.add(food, row) }
+
+  fun plateMeal(meal: MealType) = plate.update { it?.copy(meal = meal) }
+
+  /** Foods matching [query], for adding one the coach did not offer. */
+  suspend fun findFoods(query: String): List<Food> = foods.index().search(query, limit = SEARCH_RESULTS, taste = taste)
+
+  /** Saves the picked foods. They then show under the coach's reply, with Undo. */
+  fun logPlate() {
+    val draft = plate.value ?: return
+    if (draft.saving || draft.picked.isEmpty() || generating.value) return
+    plate.value = draft.copy(saving = true, error = null)
+    viewModelScope.launch {
+      val outcome = logFood.save(draft.picked, draft.meal)
+      if (outcome.ok) orchestrator.recordPicked(draft.replyId, outcome)
+      else plate.update { it?.copy(saving = false, error = outcome.account ?: "That could not be saved. Check the amounts.") }
+    }
+  }
+
   /** Stops the reply being written; what has arrived so far stays. */
   fun stop() {
     replyJob?.cancel()
@@ -207,5 +265,9 @@ constructor(
   fun decide(messageId: Long, toolName: String, accept: Boolean) {
     if (generating.value) return
     viewModelScope.launch { orchestrator.decide(messageId, toolName, accept) }
+  }
+
+  private companion object {
+    const val SEARCH_RESULTS = 8
   }
 }

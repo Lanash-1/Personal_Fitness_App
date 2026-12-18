@@ -103,6 +103,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.LaunchedEffect
 import com.bodyfitness.app.BuildConfig
 import com.bodyfitness.app.coach.CoachMessage
+import com.bodyfitness.app.coach.CoachOrchestrator
 import com.bodyfitness.app.coach.ToolActivity
 import com.bodyfitness.app.llm.ChatRole
 import java.util.Locale
@@ -207,7 +208,18 @@ fun CoachScreen(onOpenModels: () -> Unit, viewModel: CoachViewModel = hiltViewMo
           if (state.messages.isEmpty()) {
             Welcome(onPick = viewModel::send)
           } else {
-            Transcript(state.messages, busy = state.generating, onUndo = viewModel::undo, onDecide = viewModel::decide, photoFile = viewModel::photoFile)
+            Transcript(
+              state.messages,
+              busy = state.generating,
+              onUndo = viewModel::undo,
+              onDecide = viewModel::decide,
+              photoFile = viewModel::photoFile,
+              plate = state.plate,
+              plateActions =
+                remember(viewModel) {
+                  PlateActions(viewModel::pickFood, viewModel::changeAmount, viewModel::findFoods, viewModel::addFood, viewModel::plateMeal, viewModel::logPlate)
+                },
+            )
           }
       }
     }
@@ -228,6 +240,8 @@ private fun Transcript(
   onUndo: (Long) -> Unit,
   onDecide: (Long, String, Boolean) -> Unit,
   photoFile: (String) -> File,
+  plate: PlateDraft?,
+  plateActions: PlateActions,
 ) {
   val list = rememberLazyListState()
   // Reversed so the newest message stays pinned to the bottom while a reply streams in. A list
@@ -250,6 +264,8 @@ private fun Transcript(
         onUndo,
         onDecide,
         photoFile,
+        plate = plate?.takeIf { it.replyId == message.id },
+        plateActions = plateActions,
         showAvatar = message.id == newestCoach,
         modifier = Modifier.animateItem(fadeInSpec = tween(220), placementSpec = spring(dampingRatio = 0.8f, stiffness = 500f), fadeOutSpec = tween(150)),
       )
@@ -264,6 +280,8 @@ private fun MessageRow(
   onUndo: (Long) -> Unit,
   onDecide: (Long, String, Boolean) -> Unit,
   photoFile: (String) -> File,
+  plate: PlateDraft?,
+  plateActions: PlateActions,
   showAvatar: Boolean,
   modifier: Modifier = Modifier,
 ) {
@@ -274,7 +292,9 @@ private fun MessageRow(
     horizontalAlignment = if (fromUser) Alignment.End else Alignment.Start,
     verticalArrangement = Arrangement.spacedBy(6.dp),
   ) {
-    message.tools.forEach { activity ->
+    // What the user picked for a photo came after the coach's words, and goes under them.
+    val (picked, working) = message.tools.partition { it.name == CoachOrchestrator.PHOTO_PICK }
+    working.forEach { activity ->
       if (activity.status == ToolActivity.Status.NEEDS_CONFIRM) {
         ConfirmCard(activity, enabled = !busy, onDecide = { accept -> onDecide(message.id, activity.name, accept) })
       } else {
@@ -308,6 +328,11 @@ private fun MessageRow(
           if (waiting) TypingDots() else Text(message.text, style = MaterialTheme.typography.bodyLarge)
         }
       }
+    }
+
+    picked.forEach { ToolLine(it, enabled = !busy, onUndo = onUndo) }
+    if (plate != null) {
+      PlatePicker(plate, enabled = !busy, actions = plateActions, modifier = Modifier.padding(start = AVATAR + 8.dp).widthIn(max = 520.dp).fillMaxWidth())
     }
 
     message.error?.let {

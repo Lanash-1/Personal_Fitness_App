@@ -12,6 +12,7 @@ import com.bodyfitness.app.data.db.EntrySource
 import com.bodyfitness.app.domain.Diet
 import com.bodyfitness.app.domain.Food
 import com.bodyfitness.app.domain.FoodBasis
+import com.bodyfitness.app.domain.FoodChoice
 import com.bodyfitness.app.domain.FoodIndex
 import com.bodyfitness.app.domain.FoodMatch
 import com.bodyfitness.app.domain.FoodMatcher
@@ -97,7 +98,20 @@ constructor(
         else "Nothing saved. ${problems.joinToString("; ")}. The user can also add it on the Food tab."
       )
     }
-    val logged = match.items.fold(Nutrients.ZERO) { sum, item -> sum + item.nutrients }
+    // The words come first: "for dinner" in what was said outranks a meal the model filled in.
+    val meal = match.meal ?: mealFrom(args.string("meal")) ?: nutrition.mealNow()
+    return saveAll(match.items, meal, date, problems)
+  }
+
+  /**
+   * Saves foods the user chose themselves, such as from the list offered for a photo. Reported
+   * and undone like a save the coach made.
+   */
+  suspend fun save(items: List<FoodChoice>, meal: MealType, date: LocalDate = LocalDate.now(clock)): ToolOutcome = saveAll(items, meal, date, emptyList())
+
+  private suspend fun saveAll(items: List<FoodChoice>, meal: MealType, date: LocalDate, problems: List<String>): ToolOutcome {
+    val snapshot = user.current()
+    val logged = items.fold(Nutrients.ZERO) { sum, item -> sum + item.nutrients }
     // A model can misread "200" grams as 200 plates. Nobody eats this much at one sitting.
     if (logged.kcal > MAX_KCAL_AT_ONCE) {
       return ToolOutcome.error(
@@ -105,11 +119,9 @@ constructor(
         account = "I did not save that: it comes to ${logged.kcal.roundToInt()} kcal at once, which looks like a wrong amount. You can add it on the Food tab if it is right.",
       )
     }
-    // The words come first: "for dinner" in what was said outranks a meal the model filled in.
-    val meal = match.meal ?: mealFrom(args.string("meal")) ?: nutrition.mealNow()
     val entries =
       try {
-        nutrition.logAll(match.items, meal, date, EntrySource.COACH)
+        nutrition.logAll(items, meal, date, EntrySource.COACH)
       } catch (invalid: InvalidEntryException) {
         return ToolOutcome.error("Nothing saved. ${invalid.message}", account = invalid.message?.let { "I did not save that. $it" })
       }

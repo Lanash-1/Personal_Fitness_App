@@ -108,7 +108,9 @@ fun SettingsScreen(
         Text(
           "BodyFitness ${BuildConfig.VERSION_NAME}\n\n" +
             "Your profile, logs and conversations are stored on this phone, and the app sends them nowhere. It goes online " +
-            "for one thing: downloading a coach model when you ask it to. What it reads from Health Connect is kept the same way. " +
+            "for two things, each only when you ask: downloading a coach model, and searching the web for a message you send " +
+            "with the globe on. A search sends only the key words of that message, to Wikipedia and Open Food Facts. " +
+            "What the app reads from Health Connect is kept on the phone too. " +
             "If backup is switched on in your phone's own settings, Android may include this app's data in the phone's backup; " +
             "the coach model is left out. " +
             "Voice typing is done by your phone: on the phone itself where it can, otherwise by its speech service, " +

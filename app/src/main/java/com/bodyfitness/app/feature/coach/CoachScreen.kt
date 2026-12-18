@@ -105,6 +105,13 @@ import com.bodyfitness.app.BuildConfig
 import com.bodyfitness.app.coach.CoachMessage
 import com.bodyfitness.app.coach.CoachOrchestrator
 import com.bodyfitness.app.coach.ToolActivity
+import com.bodyfitness.app.data.WebLink
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.IconToggleButton
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.text.style.TextOverflow
 import com.bodyfitness.app.llm.ChatRole
 import java.util.Locale
 import android.content.ActivityNotFoundException
@@ -163,12 +170,15 @@ fun CoachScreen(onOpenModels: () -> Unit, viewModel: CoachViewModel = hiltViewMo
       val ready = state.status as? CoachStatus.Ready
       if (ready != null) {
         val voiceAccepted by viewModel.voiceServiceAccepted.collectAsStateWithLifecycle()
+        val webAccepted by viewModel.webSearchAccepted.collectAsStateWithLifecycle()
         MessageInput(
           generating = state.generating,
           onSend = viewModel::send,
           onStop = viewModel::stop,
           voiceServiceAccepted = voiceAccepted,
           onAcceptVoiceService = viewModel::acceptVoiceService,
+          webSearchAccepted = webAccepted,
+          onAcceptWebSearch = viewModel::acceptWebSearch,
           photos =
             if (ready.seesPhotos) PhotoInput(state.attached, viewModel::photoFile, viewModel::cameraTarget, viewModel::attach, viewModel::detach)
             else null,
@@ -183,7 +193,7 @@ fun CoachScreen(onOpenModels: () -> Unit, viewModel: CoachViewModel = hiltViewMo
           StatePanel(
             mood = MascotMood.SLEEPY,
             title = "Your coach lives on this phone",
-            body = "Nothing you say leaves the device. To get started, download a coach model. It is a one-time download.",
+            body = "What you say stays on the device unless you ask the coach to search the web. To get started, download a coach model. It is a one-time download.",
             action = "Choose a model",
             onAction = onOpenModels,
           )
@@ -397,6 +407,31 @@ private fun ToolLine(activity: ToolActivity, enabled: Boolean, onUndo: (Long) ->
     activity.note?.takeIf { activity.status != ToolActivity.Status.CANCELLED }?.let {
       Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 28.dp))
     }
+    if (activity.links.isNotEmpty()) SourceLinks(activity.links, Modifier.padding(start = 28.dp))
+  }
+}
+
+/** The pages a web search found, to open in the browser and check the coach against. */
+@Composable
+private fun SourceLinks(links: List<WebLink>, modifier: Modifier = Modifier) {
+  val context = LocalContext.current
+  val uris = LocalUriHandler.current
+  FlowRow(modifier.widthIn(max = 520.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    links.forEach { link ->
+      AssistChip(
+        onClick = {
+          try {
+            uris.openUri(link.url)
+          } catch (missing: ActivityNotFoundException) {
+            Toast.makeText(context, "No browser was found to open it.", Toast.LENGTH_LONG).show()
+          }
+        },
+        label = { Text(link.title, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        leadingIcon = { Icon(AppIcons.Globe, contentDescription = null, modifier = Modifier.size(14.dp), tint = Brand.colors.sky.text) },
+        // Read as its label, a button; saying "Open" as well made it read the title twice.
+        modifier = Modifier.widthIn(max = 260.dp),
+      )
+    }
   }
 }
 
@@ -422,7 +457,7 @@ private fun Welcome(onPick: (String) -> Unit) {
     Mascot(MascotMood.WAVE, Modifier.size(120.dp).align(Alignment.CenterHorizontally))
     Text("What are we working on today?", style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().enter(1))
     Text(
-      "Ask about training, food or recovery. Everything stays on this phone.",
+      "Ask about training, food or recovery. Everything stays on this phone, unless you tap the globe to search the web.",
       style = MaterialTheme.typography.bodyMedium,
       color = MaterialTheme.colorScheme.onSurfaceVariant,
       textAlign = TextAlign.Center,
@@ -583,14 +618,20 @@ private fun PhotoButton(photos: PhotoInput) {
 @Composable
 private fun MessageInput(
   generating: Boolean,
-  onSend: (String) -> Unit,
+  onSend: (String, Boolean) -> Unit,
   onStop: () -> Unit,
   voiceServiceAccepted: Boolean,
   onAcceptVoiceService: () -> Unit,
+  webSearchAccepted: Boolean,
+  onAcceptWebSearch: () -> Unit,
   photos: PhotoInput?,
 ) {
   var draft by rememberSaveable { mutableStateOf("") }
   val hasPhoto = photos?.draft is PhotoDraft.Ready
+  // For the next message only. A photo goes without it: the coach describes what it sees.
+  var web by rememberSaveable { mutableStateOf(false) }
+  val searching = web && !hasPhoto
+  var explainingWeb by rememberSaveable { mutableStateOf(false) }
   val context = LocalContext.current
   // Looked up once per visit: installing or removing a speech service mid-chat is not worth tracking.
   val voiceMode = remember { Voice.mode(context) }
@@ -630,7 +671,31 @@ private fun MessageInput(
       Text(
         "This phone cannot turn speech into text by itself, so voice typing goes through its speech service " +
           "(on most phones, Google's). That service may send what you say to its provider.\n\n" +
-          "BodyFitness itself still sends nothing, and what you type never leaves the phone.",
+          "BodyFitness itself sends nothing of this. What you type stays on the phone, unless you tap the globe to search the web with it.",
+        style = MaterialTheme.typography.bodyMedium,
+      )
+    }
+  }
+
+  if (explainingWeb) {
+    ChunkyDialog(
+      title = "Search the web for this message?",
+      confirmLabel = "Turn on web search",
+      onConfirm = {
+        explainingWeb = false
+        onAcceptWebSearch()
+        web = true
+      },
+      onDismiss = { explainingWeb = false },
+      dismissLabel = "Not now",
+      accent = Brand.colors.sky,
+      mascot = MascotMood.THINKING,
+    ) {
+      Text(
+        "Your coach runs on this phone and cannot look things up by itself. With the globe on, the app sends the key words " +
+          "of that one message to Wikipedia, and to Open Food Facts when you ask what is in a food. The coach then answers " +
+          "from what they find, with links to check.\n\n" +
+          "Nothing else is sent: not your profile, logs, notes, photos or earlier messages. The globe turns off after each message.",
         style = MaterialTheme.typography.bodyMedium,
       )
     }
@@ -659,6 +724,14 @@ private fun MessageInput(
           )
         VoiceState.Idle -> Unit
       }
+      if (searching && !generating) {
+        Text(
+          "Web search is on for this message. Only its key words go to Wikipedia and Open Food Facts.",
+          style = MaterialTheme.typography.bodySmall,
+          color = Brand.colors.sky.text,
+          modifier = Modifier.padding(start = 12.dp, bottom = 6.dp).semantics { liveRegion = LiveRegionMode.Polite },
+        )
+      }
       photos?.let { PhotoDraftRow(it) }
       Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         if (photos != null && !generating) PhotoButton(photos)
@@ -669,7 +742,27 @@ private fun MessageInput(
             voice.dismissProblem()
           },
           modifier = Modifier.weight(1f),
-          placeholder = { Text(if (hasPhoto) "Add a question (optional)" else "Message your coach") },
+          // One line: with the globe in the box there is less room, and a two-line hint makes it look full.
+          placeholder = {
+            Text(if (hasPhoto) "Add a question (optional)" else if (searching) "What to look up" else "Ask your coach", maxLines = 1, overflow = TextOverflow.Ellipsis)
+          },
+          trailingIcon =
+            if (hasPhoto || generating) null
+            else {
+              {
+                IconToggleButton(
+                  checked = searching,
+                  onCheckedChange = { on ->
+                    // What a search sends is explained once, before the first one.
+                    if (on && !webSearchAccepted) explainingWeb = true else web = on
+                  },
+                  colors = IconButtonDefaults.iconToggleButtonColors(checkedContainerColor = Brand.colors.sky.fill, checkedContentColor = Brand.colors.sky.onFill),
+                  modifier = Modifier.semantics { contentDescription = "Search the web for this message" },
+                ) {
+                  Icon(AppIcons.Globe, contentDescription = null)
+                }
+              }
+            },
           maxLines = 5,
           shape = RoundedCornerShape(24.dp),
           keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
@@ -696,8 +789,9 @@ private fun MessageInput(
           ChunkyIconButton(
             onClick = {
               voice.cancel()
-              onSend(draft)
+              onSend(draft, searching)
               draft = ""
+              web = false
             },
             contentDescription = "Send",
             style = ChunkyStyle.FILLED,

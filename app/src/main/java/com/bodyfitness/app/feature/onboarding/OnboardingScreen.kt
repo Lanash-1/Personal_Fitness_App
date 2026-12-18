@@ -166,7 +166,7 @@ private fun ColumnScope.Welcome() {
     modifier = Modifier.fillMaxWidth().enter(2),
   )
   Spacer(Modifier.height(4.dp))
-  Point(Icons.Filled.Lock, colors.mint, "Private", "Your details, logs and conversations stay on this phone. Nothing is uploaded.", Modifier.enter(3))
+  Point(Icons.Filled.Lock, colors.mint, "Private", "Your details, logs and conversations stay on this phone. Only a web search you ask for goes online.", Modifier.enter(3))
   Point(Icons.Filled.Person, colors.sky, "Personal", "Targets and advice come from your own numbers, not a generic chart.", Modifier.enter(4))
   Point(
     Icons.Filled.Info,

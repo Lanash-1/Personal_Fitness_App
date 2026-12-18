@@ -375,4 +375,22 @@ object AppIcons {
       }
     }
   }
+
+  /** A globe, for looking something up on the web. */
+  val Globe: ImageVector by lazy {
+    icon("Globe") {
+      path(stroke = ink, strokeLineWidth = 2f, strokeLineCap = StrokeCap.Round) {
+        oval(12f, 12f, 9f, 9f)
+        // The meridian, as a narrow ellipse.
+        oval(12f, 12f, 3.8f, 9f)
+        // The equator and two latitudes.
+        moveTo(3f, 12f)
+        horizontalLineTo(21f)
+        moveTo(4.6f, 7.5f)
+        horizontalLineTo(19.4f)
+        moveTo(4.6f, 16.5f)
+        horizontalLineTo(19.4f)
+      }
+    }
+  }
 }

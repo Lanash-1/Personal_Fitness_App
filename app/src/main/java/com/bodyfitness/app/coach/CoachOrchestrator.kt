@@ -4,8 +4,13 @@ import com.bodyfitness.app.data.CoachRepository
 import com.bodyfitness.app.data.TrainingBrief
 import com.bodyfitness.app.data.TrainingBriefSource
 import com.bodyfitness.app.data.UserSnapshotSource
+import com.bodyfitness.app.data.WebFindings
+import com.bodyfitness.app.data.WebLink
+import com.bodyfitness.app.data.WebSearch
+import com.bodyfitness.app.data.WebSearchException
 import com.bodyfitness.app.di.WorkDispatcher
 import com.bodyfitness.app.domain.Profile
+import com.bodyfitness.app.domain.WebQuery
 import com.bodyfitness.app.llm.ChatRole
 import com.bodyfitness.app.llm.ChatTurn
 import com.bodyfitness.app.llm.EngineState
@@ -60,6 +65,8 @@ data class ToolActivity(
   val note: String? = null,
   /** For a change waiting for the user: the call to run if they agree. */
   val arguments: Map<String, String> = emptyMap(),
+  /** For a web search: the pages the reply drew on. */
+  val links: List<WebLink> = emptyList(),
 ) {
   enum class Status {
     RUNNING,
@@ -92,6 +99,7 @@ constructor(
   private val user: UserSnapshotSource,
   private val training: TrainingBriefSource,
   private val journal: CoachRepository,
+  private val web: WebSearch,
   @WorkDispatcher private val dispatcher: CoroutineDispatcher,
 ) {
   private val _transcript = MutableStateFlow<List<CoachMessage>>(emptyList())
@@ -146,8 +154,12 @@ constructor(
    * A photo only ever gets a description back. The model names what it sees and asks; the user
    * says what to log, and the app looks the foods up as it does for typed ones. A model that
    * guessed grams from a picture and saved them would fill the diary with made-up numbers.
+   *
+   * With [searchWeb] the words of the message are looked up on the web first (see
+   * [webLookUp]), and the model answers from what was found. Only the user turns that on, one
+   * message at a time: nothing else the app does sends anything typed to the internet.
    */
-  suspend fun send(userText: String, photo: Photo? = null) {
+  suspend fun send(userText: String, photo: Photo? = null, searchWeb: Boolean = false) {
     val text = userText.trim()
     if (text.isEmpty() && photo == null) return
     withContext(dispatcher) {
@@ -171,21 +183,28 @@ constructor(
           // A plain statement of something to save is saved by the app itself, and the app's
           // own account of it is the reply: exact, and there at once. A small model asked to
           // word it would retype the numbers and get some of them wrong.
-          // With a photo the words are about the picture: none of the app's own shortcuts apply.
-          val attempt = if (photo == null) actDirectly(ready.toolProfile, text, heard, replyId) else null
+          // With a photo the words are about the picture, and with a search they are a question
+          // for the web: none of the app's own shortcuts apply.
+          val searched = if (searchWeb && photo == null) webLookUp(text, replyId) else null
+          val ownWays = photo == null && searched == null
+          val attempt = if (ownWays) actDirectly(ready.toolProfile, text, heard, replyId) else null
           val done = attempt?.outcome?.takeIf { it.ok }
           val refused = attempt?.outcome?.takeIf { !it.ok }
           val small = ready.toolProfile == ToolProfile.LITE
           // A question about the user's own data is answered from the data: the app fetches
           // it rather than hoping the model decides to.
           // Something the app has no way of doing: it knows that for certain, and says so.
-          val cannot = if (attempt == null && photo == null) registry.declines(ready.toolProfile, text) else null
-          val known = if (attempt == null && cannot == null && photo == null) lookUp(ready.toolProfile, text, heard, replyId) else null
+          val cannot = if (attempt == null && ownWays) registry.declines(ready.toolProfile, text) else null
+          val known = if (attempt == null && cannot == null && ownWays) lookUp(ready.toolProfile, text, heard, replyId) else null
           // A small model garbles even numbers put in front of it ("6 h 45 min" came back as
           // "6 hours"), so with one the app's own wording of what it found is the answer.
           val own = known?.account?.takeIf { small }
           val refusal = refused?.account?.takeIf { small }
-          if (done != null) {
+          if (searched?.failure != null) {
+            // The user asked for the web, so an answer without it would pass off the model's
+            // memory as a search.
+            answerWithoutModel(text, searched.failure, replyId)
+          } else if (done != null) {
             answerWithoutModel(text, done.account ?: "Saved.", replyId)
           } else if (refusal != null && attempt != null) {
             // Likewise when the app would not save something: told only that, a small model
@@ -208,7 +227,12 @@ constructor(
             val tried = refused?.let { "$TRIED ${it.payload["error"]}]\n\n" }.orEmpty()
             val said = if (photo != null) PHOTO_NOTE + text.ifEmpty { PHOTO_QUESTION } else text
             // No tools for a photo: there is nothing the user has confirmed yet.
-            var turn = runTurn(active, catchUp() + tried + known?.note.orEmpty() + said, replyId, heard, if (photo != null) ToolMode.NONE else ToolMode.AUTO, photo?.jpeg)
+            val found = searched?.note.orEmpty()
+            // After a search the model was seen to look the same food up in the app's own list as
+            // well, which failed and showed as such under an answer that was fine. Such a lookup
+            // is extra, so it is dropped quietly if it fails.
+            var turn =
+              runTurn(active, catchUp() + tried + known?.note.orEmpty() + found + said, replyId, heard, if (photo != null) ToolMode.NONE else ToolMode.AUTO, photo?.jpeg, quietReads = searched != null)
             if (photo != null) photoInSession = true
             // Small models sometimes answer "I've logged that" without calling the tool. Left
             // alone, the user would believe it was saved. Make the model call a tool once; if
@@ -475,6 +499,46 @@ constructor(
     return Lookup("$LOOKED_UP\n$found]\n\n", accounts.takeIf { null !in it }?.joinToString("\n"))
   }
 
+  /**
+   * What a web search brought for a message.
+   *
+   * @property note the findings, to put in front of the user's message for the model
+   * @property failure set instead when there was nothing to search or no way to: the reply
+   */
+  private class WebLookup(val note: String, val failure: String? = null)
+
+  /**
+   * Searches the web for the words of [text], shown in reply [replyId] with the words that were
+   * sent and, once found, links to the pages. Only those words leave the phone: never the
+   * profile, the logs, the notes or the earlier conversation.
+   */
+  private suspend fun webLookUp(text: String, replyId: Long): WebLookup {
+    val words = WebQuery.words(text)
+    if (words.isEmpty()) return WebLookup("", NOTHING_TO_SEARCH)
+    val quoted = "\"${words.joinToString(" ")}\""
+    updateReply(replyId) { it.copy(tools = it.tools + ToolActivity(WEB_SEARCH, "Searching the web for $quoted", ToolActivity.Status.RUNNING)) }
+    fun settle(activity: ToolActivity) = updateReply(replyId) { message -> message.copy(tools = message.tools.map { if (it.name == WEB_SEARCH) activity else it }) }
+    val findings =
+      try {
+        web.search(words)
+      } catch (failed: WebSearchException) {
+        // Why goes in the reply only: under the line as well, it was said twice.
+        settle(ToolActivity(WEB_SEARCH, WEB_SEARCH_LABEL, ToolActivity.Status.FAILED))
+        return WebLookup("", "I could not search the web just now, so I have not answered from it. ${failed.message}")
+      }
+    val missed = findings.unreachable.takeIf { it.isNotEmpty() }?.let { "${it.joinToString(" and ")} could not be reached." }
+    val note = if (findings.results.isEmpty()) listOfNotNull("Nothing found on ${web.sources}.", missed).joinToString(" ") else missed
+    settle(ToolActivity(WEB_SEARCH, "Searched the web for $quoted", ToolActivity.Status.DONE, note = note, links = findings.results.map { it.link }))
+    return WebLookup(webNote(quoted, findings))
+  }
+
+  /** The findings as the model is to read them: numbered lines, each saying where it is from. */
+  private fun webNote(quoted: String, findings: WebFindings): String {
+    if (findings.results.isEmpty()) return "[The app searched ${web.sources} for $quoted and found nothing. $WEB_NOTHING]\n\n"
+    val lines = findings.results.mapIndexed { index, result -> "${index + 1}. ${result.source}, ${result.title}: ${result.text}" }
+    return "[The app searched ${web.sources} for $quoted. $WEB_RULES\n${lines.joinToString("\n")}\n]\n\n"
+  }
+
   /** A tool result as lines of plain words, which a small model reads more surely than JSON. */
   private fun facts(payload: Map<String, Any?>): String = payload.entries.joinToString("\n") { (key, value) -> "${key.replace('_', ' ')}: ${plain(value)}" }
 
@@ -503,6 +567,7 @@ constructor(
     heard: Heard,
     mode: ToolMode = ToolMode.AUTO,
     image: ByteArray? = null,
+    quietReads: Boolean = false,
   ): Turn {
     var events = session.send(userText, mode, image)
     var toolSteps = 0
@@ -531,7 +596,7 @@ constructor(
           val risk = registry.find(call.name)?.risk
           // A substantial change is put to the user instead of being made. That counts as
           // having acted: the reply may speak of the change, and the card says where it stands.
-          val outcome = if (risk == ToolRisk.WRITE_HIGH) propose(call, heard, replyId) else perform(call, heard, replyId)
+          val outcome = if (risk == ToolRisk.WRITE_HIGH) propose(call, heard, replyId) else perform(call, heard, replyId, quietFailure = quietReads && risk == ToolRisk.READ)
           if (outcome.ok && risk != ToolRisk.READ) saved = true
           if (outcome.turnedDown) turnedDown = true
           ToolResult(call.name, outcome.payload)
@@ -628,6 +693,17 @@ constructor(
     const val REPLAYED_TURNS = 6
     const val MAX_REPLY_TOKENS = 768
 
+    /** Marks a web search among a reply's tool activity. */
+    const val WEB_SEARCH = "web_search"
+    private const val WEB_SEARCH_LABEL = "Web search"
+    /** What the model is told to do with search results. Small models repeat numbers they are given, and invent them when they are not. */
+    private const val WEB_RULES =
+      "Answer the user from these results and use no other numbers. Say which source you used, such as \"Wikipedia says\". " +
+        "Use only the results that are about the question. If none answers it, say the search did not find it."
+    private const val WEB_NOTHING =
+      "Say that first, in one sentence. Then answer briefly from what you know, and say that this part is not from the search."
+    /** The reply when the globe was on but the message names nothing to look up. */
+    const val NOTHING_TO_SEARCH = "Tell me what to look up, such as \"calories in Haldiram's aloo bhujia\", and send it with the globe on."
     /** Opens the note that carries what the app looked up; the facts follow, then a closing bracket. */
     private const val LOOKED_UP = "[The app looked this up to answer the user. Answer from these facts and use no other numbers:"
     /** Opens the note that tells the model the app already tried to save the message, and why it did not. */

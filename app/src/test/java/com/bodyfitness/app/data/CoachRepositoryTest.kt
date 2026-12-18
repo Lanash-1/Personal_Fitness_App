@@ -45,6 +45,16 @@ class CoachRepositoryTest {
   }
 
   @Test
+  fun `a web search keeps the pages it found`() = runTest {
+    val links = listOf(WebLink("Wikipedia: Creatine", "https://en.wikipedia.org/wiki/Creatine"))
+    val answer = CoachMessage(2, ChatRole.ASSISTANT, "Wikipedia says…", tools = listOf(ToolActivity("web_search", "Searched the web for \"creatine\"", ToolActivity.Status.DONE, links = links)))
+
+    coach.save(answer)
+
+    assertEquals(links, coach.messages().single().tools.single().links)
+  }
+
+  @Test
   fun `a message sent with a photo keeps the photo's name`() = runTest {
     coach.save(CoachMessage(1, ChatRole.USER, "", photo = "photo-1.jpg"))
 

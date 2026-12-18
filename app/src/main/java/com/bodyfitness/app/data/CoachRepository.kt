@@ -121,15 +121,18 @@ constructor(
     val action: Long? = null,
     val note: String? = null,
     val arguments: Map<String, String> = emptyMap(),
+    val links: List<StoredLink> = emptyList(),
   ) {
     fun activity(): ToolActivity {
       val saved = ToolActivity.Status.entries.firstOrNull { it.name == status } ?: ToolActivity.Status.DONE
       // Whatever was running when the app stopped did not finish.
-      return ToolActivity(name, label, if (saved == ToolActivity.Status.RUNNING) ToolActivity.Status.FAILED else saved, action, note, arguments)
+      return ToolActivity(name, label, if (saved == ToolActivity.Status.RUNNING) ToolActivity.Status.FAILED else saved, action, note, arguments, links.map { WebLink(it.title, it.url) })
     }
   }
 
-  private fun ToolActivity.stored() = StoredTool(name, label, status.name, actionId, note, arguments)
+  @Serializable private data class StoredLink(val title: String, val url: String)
+
+  private fun ToolActivity.stored() = StoredTool(name, label, status.name, actionId, note, arguments, links.map { StoredLink(it.title, it.url) })
 
   companion object {
     private const val TAG = "CoachRepository"

@@ -6,6 +6,11 @@ import com.bodyfitness.app.coach.tools.RememberTool
 import com.bodyfitness.app.data.Fixtures
 import com.bodyfitness.app.data.TrainingBrief
 import com.bodyfitness.app.data.UserSnapshot
+import com.bodyfitness.app.data.WebFindings
+import com.bodyfitness.app.data.WebLink
+import com.bodyfitness.app.data.WebResult
+import com.bodyfitness.app.data.WebSearch
+import com.bodyfitness.app.data.WebSearchException
 import com.bodyfitness.app.data.WeightEntry
 import com.bodyfitness.app.data.db.EntrySource
 import com.bodyfitness.app.domain.Goal
@@ -135,6 +140,26 @@ class CoachOrchestratorTest {
 
   private val logWeight = LogWeightTool()
 
+  /** Records what it was asked to look up; finds what a test tells it to. */
+  private class FakeWebSearch : WebSearch {
+    override val sources = "Wikipedia and Open Food Facts"
+    val asked = mutableListOf<List<String>>()
+    var results: List<WebResult> = emptyList()
+    var unreachable: List<String> = emptyList()
+    var failure: String? = null
+
+    override suspend fun search(words: List<String>): WebFindings {
+      asked += words
+      failure?.let { throw WebSearchException(it) }
+      return WebFindings(words, results, unreachable)
+    }
+  }
+
+  private val webSearch = FakeWebSearch()
+
+  private val creatine = WebResult("Wikipedia", "Creatine", "https://en.wikipedia.org/wiki/Creatine", "Creatine is an organic compound. … made in the liver and kidneys …")
+  private val bhujia = WebResult("Open Food Facts", "Aloo Bhujia (Haldiram's)", "https://world.openfoodfacts.org/product/1", "per 100 g: 562 kcal, protein 8.7 g, carbs 46.1 g, fat 38.1 g")
+
   /** What the coach keeps between runs of the app; a test that "restarts" builds a second coach over it. */
   private val world = Fixtures.World()
   private val journal = world.coach
@@ -157,6 +182,7 @@ class CoachOrchestratorTest {
       user = { user },
       training = { training },
       journal = journal,
+      web = webSearch,
       dispatcher = StandardTestDispatcher(testScheduler),
     )
 
@@ -1470,5 +1496,149 @@ class CoachOrchestratorTest {
     coach.recordPicked(coach.transcript.value.last().id, ToolOutcome.error("Nothing saved."))
 
     assertTrue(coach.transcript.value.last().tools.isEmpty())
+  }
+
+  @Test
+  fun `a message sent with the globe on is answered from what the web search found`() = runTest {
+    engine.makeReady()
+    engine.script += Step.Reply("Wikipedia says creatine is made in the liver and kidneys.")
+    webSearch.results = listOf(creatine, bhujia)
+    val coach = orchestrator()
+
+    coach.send("Is creatine safe for my kidneys?", searchWeb = true)
+
+    // Only the topic is sent, never the whole message.
+    assertEquals(listOf(listOf("creatine", "safe", "kidneys")), webSearch.asked)
+    assertEquals(
+      "[The app searched Wikipedia and Open Food Facts for \"creatine safe kidneys\". " +
+        "Answer the user from these results and use no other numbers. Say which source you used, such as \"Wikipedia says\". " +
+        "Use only the results that are about the question. If none answers it, say the search did not find it.\n" +
+        "1. Wikipedia, Creatine: Creatine is an organic compound. … made in the liver and kidneys …\n" +
+        "2. Open Food Facts, Aloo Bhujia (Haldiram's): per 100 g: 562 kcal, protein 8.7 g, carbs 46.1 g, fat 38.1 g\n" +
+        "]\n\n" +
+        "Is creatine safe for my kidneys?",
+      engine.sessions.single().userMessages.single(),
+    )
+    val (question, answer) = coach.transcript.value
+    assertEquals("Is creatine safe for my kidneys?", question.text)
+    assertEquals("Wikipedia says creatine is made in the liver and kidneys.", answer.text)
+    // The user sees what was sent, and where the answer came from.
+    val links = listOf(WebLink("Wikipedia: Creatine", creatine.url), WebLink("Open Food Facts: Aloo Bhujia (Haldiram's)", bhujia.url))
+    assertEquals(
+      listOf(ToolActivity(CoachOrchestrator.WEB_SEARCH, "Searched the web for \"creatine safe kidneys\"", ToolActivity.Status.DONE, links = links)),
+      answer.tools,
+    )
+    // And still does after a restart.
+    assertEquals(links, journal.messages().last().tools.single().links)
+  }
+
+  @Test
+  fun `after a search, a lookup of its own that fails is not shown`() = runTest {
+    engine.makeReady()
+    engine.script += Step.Reply("", calls = listOf(call("get_plan")))
+    engine.script += Step.Reply("Open Food Facts says 562 kcal per 100 g.")
+    webSearch.results = listOf(bhujia)
+    val coach = orchestrator()
+
+    coach.send("calories in haldiram aloo bhujia", searchWeb = true)
+
+    val answer = coach.transcript.value.last()
+    assertEquals(listOf(CoachOrchestrator.WEB_SEARCH), answer.tools.map { it.name })
+    assertEquals("Open Food Facts says 562 kcal per 100 g.", answer.text)
+  }
+
+  @Test
+  fun `without the globe nothing is searched`() = runTest {
+    engine.makeReady()
+    engine.script += Step.Reply("Creatine is well studied.")
+    val coach = orchestrator()
+
+    coach.send("Is creatine safe for my kidneys?")
+
+    assertTrue(webSearch.asked.isEmpty())
+    assertEquals(listOf("Is creatine safe for my kidneys?"), engine.sessions.single().userMessages)
+  }
+
+  @Test
+  fun `with the globe on the app does not act on the words by itself`() = runTest {
+    engine.makeReady()
+    engine.script += Step.Reply("Wikipedia does not say.")
+    val coach = orchestrator()
+
+    coach.send("weight 72.5", searchWeb = true)
+
+    assertTrue(logWeight.saved.isEmpty())
+    assertEquals(listOf(listOf("weight")), webSearch.asked)
+  }
+
+  @Test
+  fun `a search that cannot be made is said so, and the model does not answer instead`() = runTest {
+    engine.makeReady()
+    webSearch.failure = "Could not reach the internet. Check your connection and try again."
+    val coach = orchestrator()
+
+    coach.send("Is creatine safe for my kidneys?", searchWeb = true)
+
+    val answer = coach.transcript.value.last()
+    assertEquals("I could not search the web just now, so I have not answered from it. Could not reach the internet. Check your connection and try again.", answer.text)
+    assertEquals(
+      listOf(ToolActivity(CoachOrchestrator.WEB_SEARCH, "Web search", ToolActivity.Status.FAILED)),
+      answer.tools,
+    )
+    assertFalse(answer.streaming)
+    assertTrue(engine.sessions.isEmpty())
+
+    // The model hears about it with the next message.
+    engine.script += Step.Reply("Sure.")
+    coach.send("ok, from memory then")
+    assertEquals(ChatTurn(ChatRole.USER, "Is creatine safe for my kidneys?"), engine.configs.single().history.first())
+    assertEquals(answer.text, engine.configs.single().history[1].text)
+  }
+
+  @Test
+  fun `a search that finds nothing lets the model say so`() = runTest {
+    engine.makeReady()
+    engine.script += Step.Reply("The search found nothing on that.")
+    webSearch.unreachable = listOf("Open Food Facts")
+    val coach = orchestrator()
+
+    coach.send("glycemic index of ragi", searchWeb = true)
+
+    assertEquals(
+      "[The app searched Wikipedia and Open Food Facts for \"glycemic index ragi\" and found nothing. " +
+        "Say that first, in one sentence. Then answer briefly from what you know, and say that this part is not from the search.]\n\n" +
+        "glycemic index of ragi",
+      engine.sessions.single().userMessages.single(),
+    )
+    val search = coach.transcript.value.last().tools.single()
+    assertEquals(ToolActivity.Status.DONE, search.status)
+    assertEquals("Nothing found on Wikipedia and Open Food Facts. Open Food Facts could not be reached.", search.note)
+    assertTrue(search.links.isEmpty())
+  }
+
+  @Test
+  fun `a message with nothing to look up is not searched`() = runTest {
+    engine.makeReady()
+    val coach = orchestrator()
+
+    coach.send("search this on google", searchWeb = true)
+
+    assertTrue(webSearch.asked.isEmpty())
+    val answer = coach.transcript.value.last()
+    assertEquals(CoachOrchestrator.NOTHING_TO_SEARCH, answer.text)
+    assertTrue(answer.tools.isEmpty())
+    assertTrue(engine.sessions.isEmpty())
+  }
+
+  @Test
+  fun `a photo is never searched for`() = runTest {
+    engine.makeReady(supportsImages = true)
+    engine.script += Step.Reply("3 idli")
+    val coach = orchestrator()
+
+    coach.send("what is this", CoachOrchestrator.Photo("photo-1.jpg", plate), searchWeb = true)
+
+    assertTrue(webSearch.asked.isEmpty())
+    assertEquals(listOf(CoachOrchestrator.PHOTO_NOTE + "what is this"), engine.sessions.single().userMessages)
   }
 }

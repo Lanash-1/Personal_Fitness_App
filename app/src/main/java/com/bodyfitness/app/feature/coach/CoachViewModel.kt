@@ -98,6 +98,14 @@ constructor(
     viewModelScope.launch { settings.setVoiceServiceAccepted(true) }
   }
 
+  /** True once the user has read what a web search sends. */
+  val webSearchAccepted: StateFlow<Boolean> =
+    settings.settings.map { it.webSearchAccepted }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
+  fun acceptWebSearch() {
+    viewModelScope.launch { settings.setWebSearchAccepted(true) }
+  }
+
   private val status = MutableStateFlow<CoachStatus>(CoachStatus.Checking)
   private val generating = MutableStateFlow(false)
   private val attached = MutableStateFlow<PhotoDraft>(PhotoDraft.None)
@@ -178,7 +186,8 @@ constructor(
       }
   }
 
-  fun send(text: String) {
+  /** Sends [text], looked up on the web first if [searchWeb]; a photo, if one is attached, goes with it instead. */
+  fun send(text: String, searchWeb: Boolean = false) {
     val photo = (attached.value as? PhotoDraft.Ready)?.name
     if (generating.value || status.value !is CoachStatus.Ready || (text.isBlank() && photo == null)) return
     if (attached.value == PhotoDraft.Preparing) return
@@ -192,7 +201,7 @@ constructor(
             attached.value = PhotoDraft.Failed("That photo is no longer on the phone. Add it again.")
             return@launch
           }
-          orchestrator.send(text, if (photo != null && jpeg != null) CoachOrchestrator.Photo(photo, jpeg) else null)
+          orchestrator.send(text, if (photo != null && jpeg != null) CoachOrchestrator.Photo(photo, jpeg) else null, searchWeb = searchWeb && photo == null)
         } finally {
           generating.value = false
         }

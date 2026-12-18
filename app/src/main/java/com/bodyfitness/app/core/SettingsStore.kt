@@ -25,6 +25,8 @@ data class AppSettings(
   val wifiOnlyDownloads: Boolean = true,
   /** True once the user has agreed that voice typing may go through the phone's speech service. */
   val voiceServiceAccepted: Boolean = false,
+  /** True once the user has read what a web search sends, and where. */
+  val webSearchAccepted: Boolean = false,
 )
 
 @Singleton
@@ -38,6 +40,7 @@ class SettingsStore @Inject constructor(@ApplicationContext private val context:
           backend = prefs[BACKEND]?.let { name -> BackendPref.entries.firstOrNull { it.name == name } } ?: BackendPref.CPU,
           wifiOnlyDownloads = prefs[WIFI_ONLY] ?: true,
           voiceServiceAccepted = prefs[VOICE_SERVICE_ACCEPTED] ?: false,
+          webSearchAccepted = prefs[WEB_SEARCH_ACCEPTED] ?: false,
         )
       }
       .distinctUntilChanged()
@@ -60,7 +63,12 @@ class SettingsStore @Inject constructor(@ApplicationContext private val context:
     context.settingsDataStore.edit { it[VOICE_SERVICE_ACCEPTED] = accepted }
   }
 
+  suspend fun setWebSearchAccepted(accepted: Boolean) {
+    context.settingsDataStore.edit { it[WEB_SEARCH_ACCEPTED] = accepted }
+  }
+
   private companion object {
+    val WEB_SEARCH_ACCEPTED = booleanPreferencesKey("web_search_accepted")
     val VOICE_SERVICE_ACCEPTED = booleanPreferencesKey("voice_service_accepted")
     val ACTIVE_MODEL = stringPreferencesKey("active_model_id")
     val BACKEND = stringPreferencesKey("llm_backend")

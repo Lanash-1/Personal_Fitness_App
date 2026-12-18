@@ -47,6 +47,10 @@ import com.bodyfitness.app.data.ProgressSource
 import com.bodyfitness.app.coach.tools.LogMeasurementTool
 import com.bodyfitness.app.data.health.HealthConnectSource
 import com.bodyfitness.app.data.health.HealthSource
+import com.bodyfitness.app.data.FreeWebSearch
+import com.bodyfitness.app.data.HttpWebPages
+import com.bodyfitness.app.data.WebPages
+import com.bodyfitness.app.data.WebSearch
 
 /** A scope that lives as long as the process, for work that must outlive a screen. */
 @Qualifier @Retention(AnnotationRetention.BINARY) annotation class ApplicationScope
@@ -77,6 +81,10 @@ abstract class AppModule {
   @Binds abstract fun bindReminderAlarms(impl: AlarmReminderAlarms): ReminderAlarms
 
   @Binds abstract fun bindNotificationGate(impl: ReminderNotifier): NotificationGate
+
+  @Binds abstract fun bindWebSearch(impl: FreeWebSearch): WebSearch
+
+  @Binds abstract fun bindWebPages(impl: HttpWebPages): WebPages
 
   companion object {
     @Provides

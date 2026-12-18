@@ -45,6 +45,13 @@ class CoachRepositoryTest {
   }
 
   @Test
+  fun `a message sent with a photo keeps the photo's name`() = runTest {
+    coach.save(CoachMessage(1, ChatRole.USER, "", photo = "photo-1.jpg"))
+
+    assertEquals("photo-1.jpg", coach.messages().single().photo)
+  }
+
+  @Test
   fun `saving a message again replaces it`() = runTest {
     coach.save(CoachMessage(2, ChatRole.ASSISTANT, "Start with"))
     coach.save(CoachMessage(2, ChatRole.ASSISTANT, "Start with a warm-up.", error = "Stopped"))

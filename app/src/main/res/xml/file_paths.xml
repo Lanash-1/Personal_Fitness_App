@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The one place another app may write to: where the camera app puts a photo for the coach. -->
+<paths>
+    <cache-path
+        name="camera"
+        path="camera/" />
+</paths>

@@ -37,6 +37,7 @@ class FakeLlmEngine : LlmEngine {
     maxTokens: Int? = 4096,
     supportsTools: Boolean = true,
     modelId: String = "test-model",
+    supportsImages: Boolean = false,
   ) {
     _state.value =
       EngineState.Ready(
@@ -46,6 +47,7 @@ class FakeLlmEngine : LlmEngine {
         loadMillis = 1,
         maxTokens = maxTokens,
         supportsTools = supportsTools,
+        supportsImages = supportsImages,
       )
   }
 
@@ -69,6 +71,8 @@ class FakeLlmEngine : LlmEngine {
   inner class FakeSession : LlmSession {
     val userMessages = mutableListOf<String>()
     val toolModes = mutableListOf<ToolMode>()
+    /** The image sent with each user message, null where there was none. */
+    val images = mutableListOf<ByteArray?>()
     val toolResults = mutableListOf<List<ToolResult>>()
     var closed = false
       private set
@@ -76,9 +80,10 @@ class FakeLlmEngine : LlmEngine {
     override val isOpen: Boolean
       get() = !closed
 
-    override fun send(userText: String, toolMode: ToolMode): Flow<LlmEvent> {
+    override fun send(userText: String, toolMode: ToolMode, image: ByteArray?): Flow<LlmEvent> {
       userMessages += userText
       toolModes += toolMode
+      images += image
       return play()
     }
 

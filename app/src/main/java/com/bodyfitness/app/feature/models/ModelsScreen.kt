@@ -71,6 +71,7 @@ fun ModelsScreen(
   onOpenHub: () -> Unit,
   onOpenBench: () -> Unit,
   onOpenEval: () -> Unit,
+  onOpenPhotoCheck: () -> Unit,
   viewModel: ModelsViewModel = hiltViewModel(),
 ) {
   val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -170,6 +171,7 @@ fun ModelsScreen(
       if (BuildConfig.DEBUG) {
         item { TextButton(onClick = onOpenBench) { Text("Model benchmark (debug)") } }
         item { TextButton(onClick = onOpenEval) { Text("Coach check (debug)") } }
+        item { TextButton(onClick = onOpenPhotoCheck) { Text("Photo check (debug)") } }
       }
     }
   }

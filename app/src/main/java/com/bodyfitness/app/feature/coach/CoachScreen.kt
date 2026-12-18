@@ -106,6 +106,25 @@ import com.bodyfitness.app.coach.CoachMessage
 import com.bodyfitness.app.coach.ToolActivity
 import com.bodyfitness.app.llm.ChatRole
 import java.util.Locale
+import android.content.ActivityNotFoundException
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.widget.Toast
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.unit.Dp
+import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -140,7 +159,8 @@ fun CoachScreen(onOpenModels: () -> Unit, viewModel: CoachViewModel = hiltViewMo
       )
     },
     bottomBar = {
-      if (state.status is CoachStatus.Ready) {
+      val ready = state.status as? CoachStatus.Ready
+      if (ready != null) {
         val voiceAccepted by viewModel.voiceServiceAccepted.collectAsStateWithLifecycle()
         MessageInput(
           generating = state.generating,
@@ -148,6 +168,9 @@ fun CoachScreen(onOpenModels: () -> Unit, viewModel: CoachViewModel = hiltViewMo
           onStop = viewModel::stop,
           voiceServiceAccepted = voiceAccepted,
           onAcceptVoiceService = viewModel::acceptVoiceService,
+          photos =
+            if (ready.seesPhotos) PhotoInput(state.attached, viewModel::photoFile, viewModel::cameraTarget, viewModel::attach, viewModel::detach)
+            else null,
         )
       }
     },
@@ -184,7 +207,7 @@ fun CoachScreen(onOpenModels: () -> Unit, viewModel: CoachViewModel = hiltViewMo
           if (state.messages.isEmpty()) {
             Welcome(onPick = viewModel::send)
           } else {
-            Transcript(state.messages, busy = state.generating, onUndo = viewModel::undo, onDecide = viewModel::decide)
+            Transcript(state.messages, busy = state.generating, onUndo = viewModel::undo, onDecide = viewModel::decide, photoFile = viewModel::photoFile)
           }
       }
     }
@@ -199,7 +222,13 @@ private fun statusLine(status: CoachStatus): String? =
   }
 
 @Composable
-private fun Transcript(messages: List<CoachMessage>, busy: Boolean, onUndo: (Long) -> Unit, onDecide: (Long, String, Boolean) -> Unit) {
+private fun Transcript(
+  messages: List<CoachMessage>,
+  busy: Boolean,
+  onUndo: (Long) -> Unit,
+  onDecide: (Long, String, Boolean) -> Unit,
+  photoFile: (String) -> File,
+) {
   val list = rememberLazyListState()
   // Reversed so the newest message stays pinned to the bottom while a reply streams in. A list
   // with keys holds on to the message it was showing when new ones arrive, which would leave
@@ -220,6 +249,7 @@ private fun Transcript(messages: List<CoachMessage>, busy: Boolean, onUndo: (Lon
         busy,
         onUndo,
         onDecide,
+        photoFile,
         showAvatar = message.id == newestCoach,
         modifier = Modifier.animateItem(fadeInSpec = tween(220), placementSpec = spring(dampingRatio = 0.8f, stiffness = 500f), fadeOutSpec = tween(150)),
       )
@@ -233,6 +263,7 @@ private fun MessageRow(
   busy: Boolean,
   onUndo: (Long) -> Unit,
   onDecide: (Long, String, Boolean) -> Unit,
+  photoFile: (String) -> File,
   showAvatar: Boolean,
   modifier: Modifier = Modifier,
 ) {
@@ -255,6 +286,7 @@ private fun MessageRow(
     val shape =
       RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = if (fromUser) 20.dp else 6.dp, bottomEnd = if (fromUser) 6.dp else 20.dp)
     if (fromUser) {
+      message.photo?.let { name -> SentPhoto(photoFile(name), width = 220.dp, modifier = Modifier.clip(RoundedCornerShape(18.dp))) }
       if (message.text.isNotEmpty()) {
         Text(
           message.text,
@@ -426,6 +458,103 @@ private fun StatePanel(
   }
 }
 
+/** What the message box needs for photos. Given only when the model can look at them. */
+private class PhotoInput(
+  val draft: PhotoDraft,
+  val file: (String) -> File,
+  val cameraTarget: () -> Uri,
+  val onPicked: (Uri) -> Unit,
+  val onRemove: () -> Unit,
+)
+
+/** A photo from the chat, [width] wide and as tall as its shape needs. */
+@Composable
+private fun SentPhoto(file: File, width: Dp, modifier: Modifier = Modifier) {
+  val bitmap by produceState<ImageBitmap?>(null, file) { value = withContext(Dispatchers.IO) { loadPhoto(file) } }
+  val shown = bitmap
+  if (shown == null) {
+    // Loading, or gone (the app's data was moved without its photos).
+    Box(modifier.width(width).aspectRatio(4f / 3f).background(Brand.colors.cardBorder))
+  } else {
+    Image(
+      shown,
+      contentDescription = "Photo you sent",
+      contentScale = ContentScale.Crop,
+      modifier = modifier.width(width).aspectRatio((shown.width.toFloat() / shown.height).coerceIn(0.6f, 1.8f)),
+    )
+  }
+}
+
+private fun loadPhoto(file: File): ImageBitmap? =
+  if (!file.isFile) null else BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply { inSampleSize = 2 })?.asImageBitmap()
+
+@Composable
+private fun PhotoDraftRow(photos: PhotoInput) {
+  when (val draft = photos.draft) {
+    PhotoDraft.None -> Unit
+    PhotoDraft.Preparing ->
+      Row(Modifier.padding(start = 12.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.5.dp, color = Brand.colors.ember.fill)
+        Text("Getting the photo ready…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+      }
+    is PhotoDraft.Ready ->
+      Row(Modifier.padding(start = 4.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        SentPhoto(photos.file(draft.name), width = 72.dp, modifier = Modifier.clip(RoundedCornerShape(12.dp)))
+        Text(
+          "The coach will say what it sees. Nothing is logged until you say so.",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          modifier = Modifier.weight(1f),
+        )
+        IconButton(onClick = photos.onRemove) { Icon(Icons.Filled.Close, contentDescription = "Remove photo") }
+      }
+    is PhotoDraft.Failed ->
+      Text(
+        draft.message,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.error,
+        modifier = Modifier.padding(start = 12.dp, bottom = 6.dp).semantics { liveRegion = LiveRegionMode.Polite },
+      )
+  }
+}
+
+@Composable
+private fun PhotoButton(photos: PhotoInput) {
+  val context = LocalContext.current
+  var menu by remember { mutableStateOf(false) }
+  // Kept across the trip to the camera app, which can outlive this screen.
+  var shot by rememberSaveable { mutableStateOf<Uri?>(null) }
+  val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { taken -> shot?.let { if (taken) photos.onPicked(it) } }
+  val gallery = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> uri?.let(photos.onPicked) }
+  Box {
+    IconButton(onClick = { menu = true }, enabled = photos.draft != PhotoDraft.Preparing) {
+      Icon(AppIcons.Camera, contentDescription = "Send a photo of your food")
+    }
+    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+      DropdownMenuItem(
+        text = { Text("Take a photo") },
+        onClick = {
+          menu = false
+          val target = photos.cameraTarget()
+          shot = target
+          try {
+            camera.launch(target)
+          } catch (missing: ActivityNotFoundException) {
+            Toast.makeText(context, "No camera app was found. Choose a photo instead.", Toast.LENGTH_LONG).show()
+          }
+        },
+      )
+      DropdownMenuItem(
+        text = { Text("Choose a photo") },
+        onClick = {
+          menu = false
+          gallery.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+        },
+      )
+    }
+  }
+}
+
 @Composable
 private fun MessageInput(
   generating: Boolean,
@@ -433,8 +562,10 @@ private fun MessageInput(
   onStop: () -> Unit,
   voiceServiceAccepted: Boolean,
   onAcceptVoiceService: () -> Unit,
+  photos: PhotoInput?,
 ) {
   var draft by rememberSaveable { mutableStateOf("") }
+  val hasPhoto = photos?.draft is PhotoDraft.Ready
   val context = LocalContext.current
   // Looked up once per visit: installing or removing a speech service mid-chat is not worth tracking.
   val voiceMode = remember { Voice.mode(context) }
@@ -503,7 +634,9 @@ private fun MessageInput(
           )
         VoiceState.Idle -> Unit
       }
+      photos?.let { PhotoDraftRow(it) }
       Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (photos != null && !generating) PhotoButton(photos)
         OutlinedTextField(
           value = draft,
           onValueChange = {
@@ -511,7 +644,7 @@ private fun MessageInput(
             voice.dismissProblem()
           },
           modifier = Modifier.weight(1f),
-          placeholder = { Text("Message your coach") },
+          placeholder = { Text(if (hasPhoto) "Add a question (optional)" else "Message your coach") },
           maxLines = 5,
           shape = RoundedCornerShape(24.dp),
           keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
@@ -543,7 +676,7 @@ private fun MessageInput(
             },
             contentDescription = "Send",
             style = ChunkyStyle.FILLED,
-            enabled = draft.isNotBlank(),
+            enabled = draft.isNotBlank() || hasPhoto,
             size = 52.dp,
           ) {
             Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null)

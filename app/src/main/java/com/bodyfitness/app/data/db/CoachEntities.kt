@@ -1,5 +1,6 @@
 package com.bodyfitness.app.data.db
 
+import androidx.room3.ColumnInfo
 import androidx.room3.Dao
 import androidx.room3.Entity
 import androidx.room3.Insert
@@ -22,6 +23,8 @@ data class ChatMessageEntity(
   val error: String?,
   val notice: String?,
   val createdAt: Instant,
+  /** File name of the photo the user sent with this message, in the coach's photo folder. */
+  @ColumnInfo(defaultValue = "NULL") val photo: String? = null,
 )
 
 @Dao

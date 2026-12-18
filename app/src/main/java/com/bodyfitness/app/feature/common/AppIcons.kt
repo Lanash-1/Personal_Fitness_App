@@ -349,4 +349,30 @@ object AppIcons {
       }
     }
   }
+
+  /** A camera, for sending the coach a photo of a meal. */
+  val Camera: ImageVector by lazy {
+    icon("Camera") {
+      path(fill = ink, pathFillType = PathFillType.EvenOdd) {
+        // Body with the viewfinder bump on top.
+        moveTo(4.5f, 7f)
+        horizontalLineTo(8f)
+        lineTo(9.6f, 4.5f)
+        horizontalLineTo(14.4f)
+        lineTo(16f, 7f)
+        horizontalLineTo(19.5f)
+        arcTo(2.5f, 2.5f, 0f, false, true, 22f, 9.5f)
+        verticalLineTo(17.5f)
+        arcTo(2.5f, 2.5f, 0f, false, true, 19.5f, 20f)
+        horizontalLineTo(4.5f)
+        arcTo(2.5f, 2.5f, 0f, false, true, 2f, 17.5f)
+        verticalLineTo(9.5f)
+        arcTo(2.5f, 2.5f, 0f, false, true, 4.5f, 7f)
+        close()
+        // The lens, cut out, with its glass in the middle.
+        oval(12f, 13.4f, 4.2f, 4.2f)
+        oval(12f, 13.4f, 2.4f, 2.4f)
+      }
+    }
+  }
 }

@@ -31,8 +31,13 @@ interface LlmEngine {
 
 /** One conversation with the loaded model. Not thread-safe: one reply at a time. */
 interface LlmSession : AutoCloseable {
-  /** Sends a user message and streams the reply. Collect to completion or cancel the collector. */
-  fun send(userText: String, toolMode: ToolMode = ToolMode.AUTO): Flow<LlmEvent>
+  /**
+   * Sends a user message and streams the reply. Collect to completion or cancel the collector.
+   *
+   * @param image a JPEG or PNG to go with the message. Only for a model loaded with
+   *   [EngineState.Ready.supportsImages]; the runtime rejects it otherwise.
+   */
+  fun send(userText: String, toolMode: ToolMode = ToolMode.AUTO, image: ByteArray? = null): Flow<LlmEvent>
 
   /** Answers the tool calls from the previous reply and streams the model's follow-up. */
   fun sendToolResults(results: List<ToolResult>): Flow<LlmEvent>
@@ -49,6 +54,9 @@ interface LlmSession : AutoCloseable {
   /** Speed figures for the most recent reply, or null if unavailable. */
   fun lastStats(): GenerationStats?
 }
+
+/** Photos one conversation can hold. The coach opens a new conversation after each one. */
+const val MAX_IMAGES_PER_SESSION = 1
 
 enum class BackendPref { CPU, GPU }
 
@@ -73,6 +81,8 @@ sealed interface EngineState {
     val maxTokens: Int?,
     /** False when the model file itself cannot do function calling. */
     val supportsTools: Boolean,
+    /** True when the model file can look at photos and its image part loaded. */
+    val supportsImages: Boolean = false,
   ) : EngineState {
     val modelId: String
       get() = model.id

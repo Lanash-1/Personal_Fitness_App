@@ -20,6 +20,7 @@ import androidx.navigation3.ui.NavDisplay
 import com.bodyfitness.app.feature.backup.BackupScreen
 import com.bodyfitness.app.feature.bench.BenchScreen
 import com.bodyfitness.app.feature.bench.EvalScreen
+import com.bodyfitness.app.feature.bench.PhotoCheckScreen
 import com.bodyfitness.app.feature.history.HistoryScreen
 import com.bodyfitness.app.feature.main.AppViewModel
 import com.bodyfitness.app.feature.main.MainScreen
@@ -53,6 +54,8 @@ import java.time.LocalDate
 @Serializable data object BenchKey : NavKey
 
 @Serializable data object EvalKey : NavKey
+
+@Serializable data object PhotoCheckKey : NavKey
 
 @Serializable data object HistoryKey : NavKey
 
@@ -169,11 +172,13 @@ private fun AppNavigation(requestedSection: String?, onSectionShown: () -> Unit)
             onOpenHub = { backStack.add(HubKey) },
             onOpenBench = { backStack.add(BenchKey) },
             onOpenEval = { backStack.add(EvalKey) },
+            onOpenPhotoCheck = { backStack.add(PhotoCheckKey) },
           )
         }
         entry<HubKey> { HubScreen(onBack = back) }
         entry<BenchKey> { BenchScreen(onBack = back) }
         entry<EvalKey> { EvalScreen(onBack = back) }
+        entry<PhotoCheckKey> { PhotoCheckScreen(onBack = back) }
       },
   )
 }

@@ -1300,4 +1300,119 @@ class CoachOrchestratorTest {
 
     assertTrue(engine.configs[1].history.isEmpty())
   }
+
+  private val plate = byteArrayOf(1, 2, 3)
+
+  @Test
+  fun `a photo goes to the model with the photo note and no tools`() = runTest {
+    engine.makeReady(supportsImages = true)
+    engine.script += Step.Reply("3 idli\n1 cup sambar\nShall I log this? Reply yes.")
+    val coach = orchestrator()
+
+    coach.send("", CoachOrchestrator.Photo("photo-1.jpg", plate))
+
+    val session = engine.sessions.single()
+    assertEquals(listOf(CoachOrchestrator.PHOTO_NOTE + CoachOrchestrator.PHOTO_QUESTION), session.userMessages)
+    assertEquals(listOf(ToolMode.NONE), session.toolModes)
+    assertTrue(plate.contentEquals(session.images.single()))
+    val (question, answer) = coach.transcript.value
+    // The user sees the photo they sent, without words they did not type.
+    assertEquals("photo-1.jpg", question.photo)
+    assertEquals("", question.text)
+    assertEquals("photo-1.jpg", journal.messages().first().photo)
+    assertEquals("3 idli\n1 cup sambar\nShall I log this? Reply yes.", answer.text)
+    // An offer to log is not mistaken for a claim to have logged.
+    assertNull(answer.notice)
+  }
+
+  @Test
+  fun `words sent with a photo are about the photo, so the app does not act on them itself`() = runTest {
+    engine.makeReady(supportsImages = true)
+    engine.script += Step.Reply("That looks like a scale reading of 72.5.")
+    val coach = orchestrator()
+
+    coach.send("weight 72.5", CoachOrchestrator.Photo("photo-1.jpg", plate))
+
+    assertTrue(logWeight.saved.isEmpty())
+    assertEquals(listOf(CoachOrchestrator.PHOTO_NOTE + "weight 72.5"), engine.sessions.single().userMessages)
+  }
+
+  @Test
+  fun `a model that cannot see photos says so instead of answering blind`() = runTest {
+    engine.makeReady(supportsImages = false)
+    val coach = orchestrator()
+
+    coach.send("What is this?", CoachOrchestrator.Photo("photo-1.jpg", plate))
+
+    assertEquals(CoachOrchestrator.NO_PHOTOS, coach.transcript.value.last().error)
+    assertTrue(engine.sessions.isEmpty())
+  }
+
+  @Test
+  fun `a reply that claims a photo's food was saved is flagged`() = runTest {
+    engine.makeReady(supportsImages = true)
+    engine.script += Step.Reply("I've logged your 3 idli.")
+    val coach = orchestrator()
+
+    coach.send("", CoachOrchestrator.Photo("photo-1.jpg", plate))
+
+    assertEquals(CoachOrchestrator.UNSAVED_NOTICE, coach.transcript.value.last().notice)
+  }
+
+  @Test
+  fun `a photo is replayed as words when the conversation is rebuilt`() = runTest {
+    engine.makeReady(supportsImages = true)
+    engine.script += Step.Reply("3 idli and sambar. Reply yes to log it.")
+    val coach = orchestrator()
+    coach.send("my breakfast", CoachOrchestrator.Photo("photo-1.jpg", plate))
+
+    // Another model: the conversation starts again from the transcript.
+    engine.makeReady(supportsImages = true, modelId = "other-model")
+    engine.script += Step.Reply("Done.")
+    coach.send("yes")
+
+    assertEquals(
+      listOf(ChatTurn(ChatRole.USER, "${CoachOrchestrator.PHOTO_SENT} my breakfast"), ChatTurn(ChatRole.ASSISTANT, "3 idli and sambar. Reply yes to log it.")),
+      engine.configs.last().history,
+    )
+    assertEquals(listOf<ByteArray?>(null), engine.sessions.last().images)
+  }
+
+  @Test
+  fun `the message after a photo goes to a conversation rebuilt without it`() = runTest {
+    engine.makeReady(supportsImages = true)
+    val coach = orchestrator()
+    engine.script += Step.Reply("- 1 puttu (not sure)\n\nShall I log this?")
+    coach.send("", CoachOrchestrator.Photo("photo-1.jpg", plate))
+
+    engine.script += Step.Reply("Enjoy it.")
+    coach.send("Yes, log it")
+
+    // The photo's instructions are gone; what the coach saw is still there, in its own words.
+    assertEquals(2, engine.sessions.size)
+    assertTrue(engine.sessions.first().closed)
+    assertEquals(
+      listOf(ChatTurn(ChatRole.USER, CoachOrchestrator.PHOTO_SENT), ChatTurn(ChatRole.ASSISTANT, "- 1 puttu (not sure)\n\nShall I log this?")),
+      engine.configs.last().history,
+    )
+    assertEquals(listOf("Yes, log it"), engine.sessions.last().userMessages)
+
+    // And the conversation after that one carries on as usual.
+    engine.script += Step.Reply("Good.")
+    coach.send("Thanks")
+    assertEquals(2, engine.sessions.size)
+  }
+
+  @Test
+  fun `each photo gets a conversation of its own`() = runTest {
+    engine.makeReady(supportsImages = true)
+    val coach = orchestrator()
+    engine.script += Step.Reply("Rice.")
+    coach.send("", CoachOrchestrator.Photo("photo-1.jpg", plate))
+    engine.script += Step.Reply("More rice.")
+    coach.send("", CoachOrchestrator.Photo("photo-2.jpg", plate))
+
+    assertEquals(2, engine.sessions.size)
+    assertEquals(1, engine.sessions.last().images.count { it != null })
+  }
 }

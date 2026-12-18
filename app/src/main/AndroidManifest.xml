@@ -121,6 +121,17 @@
             android:foregroundServiceType="dataSync"
             tools:node="merge" />
 
+        <!-- Hands the camera app a file to save a photo for the coach into. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.files"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
+
         <!-- WorkManager is initialised by BodyFitnessApp (Hilt worker factory), not by androidx.startup. -->
         <provider
             android:name="androidx.startup.InitializationProvider"

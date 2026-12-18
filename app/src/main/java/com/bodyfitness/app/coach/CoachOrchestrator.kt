@@ -46,6 +46,8 @@ data class CoachMessage(
   /** A caution about a finished reply, such as a claim to have saved something that was not saved. */
   val notice: String? = null,
   val stats: GenerationStats? = null,
+  /** File name of the photo the user sent with this message (see CoachPhotos). */
+  val photo: String? = null,
 )
 
 data class ToolActivity(
@@ -102,6 +104,13 @@ constructor(
   private var sessionStamp: ContextStamp? = null
   private var nextId = 1L
   private var restored = false
+  /**
+   * Whether [session] has had a photo. It is not used again: the photo's instructions would stay
+   * in it, and the model was seen to keep listing what it saw instead of saving what the user
+   * then confirmed. The next conversation is rebuilt from the transcript, where the photo is
+   * just a mention and the coach's list of what it saw.
+   */
+  private var photoInSession = false
 
   /** What the user said and the app answered without the model, not yet shown to the model. */
   private val unseen = mutableListOf<Pair<String, String>>()
@@ -127,19 +136,26 @@ constructor(
     restored = true
   }
 
+  /** A photo sent with a message: [name] as CoachPhotos keeps it, [jpeg] what the model looks at. */
+  class Photo(val name: String, val jpeg: ByteArray)
+
   /**
-   * Sends [userText] and suspends until the reply is complete. Cancelling the caller stops the
-   * model; whatever was written so far stays in the transcript.
+   * Sends [userText], with [photo] if given, and suspends until the reply is complete.
+   * Cancelling the caller stops the model; whatever was written so far stays in the transcript.
+   *
+   * A photo only ever gets a description back. The model names what it sees and asks; the user
+   * says what to log, and the app looks the foods up as it does for typed ones. A model that
+   * guessed grams from a picture and saved them would fill the diary with made-up numbers.
    */
-  suspend fun send(userText: String) {
+  suspend fun send(userText: String, photo: Photo? = null) {
     val text = userText.trim()
-    if (text.isEmpty()) return
+    if (text.isEmpty() && photo == null) return
     withContext(dispatcher) {
       mutex.withLock {
         restore()
         val userId = nextId++
         val replyId = nextId++
-        val question = CoachMessage(userId, ChatRole.USER, text)
+        val question = CoachMessage(userId, ChatRole.USER, text, photo = photo?.name)
         _transcript.update { it + question + CoachMessage(replyId, ChatRole.ASSISTANT, "", streaming = true) }
         journal.save(question)
 
@@ -149,20 +165,22 @@ constructor(
         var completed = false
         try {
           val ready = engine.state.value as? EngineState.Ready ?: throw LlmException("The coach's model is not loaded.")
+          if (photo != null && !ready.supportsImages) throw LlmException(NO_PHOTOS)
           // Tools that save are given the user's own words to check the model's arguments against.
           val heard = Heard(text, recentTalk(userId) + text, recentTalk(userId, ChatRole.USER) + text)
           // A plain statement of something to save is saved by the app itself, and the app's
           // own account of it is the reply: exact, and there at once. A small model asked to
           // word it would retype the numbers and get some of them wrong.
-          val attempt = actDirectly(ready.toolProfile, text, heard, replyId)
+          // With a photo the words are about the picture: none of the app's own shortcuts apply.
+          val attempt = if (photo == null) actDirectly(ready.toolProfile, text, heard, replyId) else null
           val done = attempt?.outcome?.takeIf { it.ok }
           val refused = attempt?.outcome?.takeIf { !it.ok }
           val small = ready.toolProfile == ToolProfile.LITE
           // A question about the user's own data is answered from the data: the app fetches
           // it rather than hoping the model decides to.
           // Something the app has no way of doing: it knows that for certain, and says so.
-          val cannot = if (attempt == null) registry.declines(ready.toolProfile, text) else null
-          val known = if (attempt == null && cannot == null) lookUp(ready.toolProfile, text, heard, replyId) else null
+          val cannot = if (attempt == null && photo == null) registry.declines(ready.toolProfile, text) else null
+          val known = if (attempt == null && cannot == null && photo == null) lookUp(ready.toolProfile, text, heard, replyId) else null
           // A small model garbles even numbers put in front of it ("6 h 45 min" came back as
           // "6 hours"), so with one the app's own wording of what it found is the answer.
           val own = known?.account?.takeIf { small }
@@ -184,18 +202,26 @@ constructor(
           } else if (own != null) {
             answerWithoutModel(text, own, replyId)
           } else {
+            if (photoInSession) discardSession()
             // History excludes the two messages just added: the user text is sent as the new turn.
             val active = sessionFor(ready, historyBefore(userId))
             val tried = refused?.let { "$TRIED ${it.payload["error"]}]\n\n" }.orEmpty()
-            var turn = runTurn(active, catchUp() + tried + known?.note.orEmpty() + text, replyId, heard)
+            val said = if (photo != null) PHOTO_NOTE + text.ifEmpty { PHOTO_QUESTION } else text
+            // No tools for a photo: there is nothing the user has confirmed yet.
+            var turn = runTurn(active, catchUp() + tried + known?.note.orEmpty() + said, replyId, heard, if (photo != null) ToolMode.NONE else ToolMode.AUTO, photo?.jpeg)
+            if (photo != null) photoInSession = true
             // Small models sometimes answer "I've logged that" without calling the tool. Left
             // alone, the user would believe it was saved. Make the model call a tool once; if
             // it still claims a save that did not happen, say so plainly.
-            if (turn.unfoundedSaveClaim(replyId) && registry.forProfile(ready.toolProfile).any { it.risk != ToolRisk.READ }) {
+            if (photo == null && turn.unfoundedSaveClaim(replyId) && registry.forProfile(ready.toolProfile).any { it.risk != ToolRisk.READ }) {
               updateReply(replyId) { it.copy(text = "") }
               turn = runTurn(active, SAVE_NUDGE, replyId, heard, ToolMode.REQUIRED)
             }
-            if (turn.unfoundedSaveClaim(replyId)) notice = UNSAVED_NOTICE
+            // After a photo the coach is asked to offer to log it ("reply yes and I'll log it"),
+            // so only a claim that it already did counts there.
+            if (photo != null) {
+              if (!turn.cancelled && PAST_SAVE_CLAIM.containsMatchIn(replyText(replyId))) notice = UNSAVED_NOTICE
+            } else if (turn.unfoundedSaveClaim(replyId)) notice = UNSAVED_NOTICE
             else if (turn.unfoundedReminderClaim(replyId)) notice = NO_REMINDER_NOTICE
             stats = active.lastStats()
             trimContext(ready, active)
@@ -458,8 +484,9 @@ constructor(
     replyId: Long,
     heard: Heard,
     mode: ToolMode = ToolMode.AUTO,
+    image: ByteArray? = null,
   ): Turn {
-    var events = session.send(userText, mode)
+    var events = session.send(userText, mode, image)
     var toolSteps = 0
     var saved = false
     var turnedDown = false
@@ -539,7 +566,8 @@ constructor(
       val answer = earlier[index + 1]
       if (question.role == ChatRole.USER && answer.role == ChatRole.ASSISTANT) {
         if (answer.error == null && answer.text.isNotBlank()) {
-          turns += ChatTurn(ChatRole.USER, question.text)
+          // The picture is not replayed, only that there was one: the reply says what was in it.
+          turns += ChatTurn(ChatRole.USER, if (question.photo != null) "$PHOTO_SENT ${question.text}".trim() else question.text)
           turns += ChatTurn(ChatRole.ASSISTANT, answer.text)
         }
         index += 2
@@ -564,6 +592,7 @@ constructor(
     session?.close()
     session = null
     sessionStamp = null
+    photoInSession = false
     // The next conversation is rebuilt from the transcript, which has these exchanges in it.
     unseen.clear()
   }
@@ -583,6 +612,21 @@ constructor(
     private const val LOOKED_UP = "[The app looked this up to answer the user. Answer from these facts and use no other numbers:"
     /** Opens the note that tells the model the app already tried to save the message, and why it did not. */
     private const val TRIED = "[The app tried to save this by itself and did not, so nothing is saved yet:"
+    /**
+     * Goes in front of a message sent with a photo. The model describes; it does not count
+     * calories or save, because amounts read off a picture are guesses (see [send]).
+     */
+    const val PHOTO_NOTE =
+      "[The user sent a photo of their food. List each food and drink you can see, one per line, starting with a dash and a rough amount. " +
+        "Use the dish's Indian name only when you can tell what it is; otherwise describe it in a few words and add (not sure). " +
+        "If their message asks something, answer it in a sentence or two after the list. Then ask only: Shall I log this? " +
+        "No calories or advice. Nothing is saved yet: once the user confirms or corrects the list, save it with the food tool.]\n\n"
+    /** Sent for a photo that came without words. */
+    const val PHOTO_QUESTION = "What is on my plate?"
+    /** Stands in for a photo when an earlier exchange is replayed. */
+    const val PHOTO_SENT = "(I sent you a photo.)"
+    /** The error when a photo reaches a model that cannot look at one. */
+    const val NO_PHOTOS = "This model cannot look at photos. Choose Gemma 4 in the coach's model settings to send one."
     /** The reply when the app itself put a change in front of the user. */
     const val PROPOSED = "Here is what that would change. Confirm to go ahead, or cancel to leave everything as it is."
     private const val NOTHING_CHANGED = "Nothing was changed."
@@ -623,6 +667,13 @@ constructor(
           "|\\b(logged|saved|recorded)\\s+(it|this|that|your|the)\\b" +
           // As a sentence of its own, the way the app itself reports a save: "Saved 3 sets of squats."
           "|(?:^|[.!?:\\n]\\s*)(?:logged|saved|recorded)\\b",
+        RegexOption.IGNORE_CASE,
+      )
+    /** A save claimed as done: "I've logged it", "your lunch has been saved". */
+    private val PAST_SAVE_CLAIM =
+      Regex(
+        "\\b(?:i've|i have)\\s+(?:\\w+\\s+){0,2}(?:logged|saved|recorded)\\b" +
+          "|\\b(?:has|have|is|are|was|were)\\s+(?:now\\s+)?(?:been\\s+)?(?:logged|saved|recorded)\\b",
         RegexOption.IGNORE_CASE,
       )
     private const val CONTEXT_FILL_LIMIT = 0.7

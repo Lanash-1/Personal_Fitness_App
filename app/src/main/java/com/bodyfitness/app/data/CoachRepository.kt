@@ -45,7 +45,7 @@ constructor(
   /** The saved conversation, oldest first. Replies that were being written when the app stopped are complete as far as they got. */
   suspend fun messages(): List<CoachMessage> =
     chat.all().map { row ->
-      CoachMessage(id = row.id, role = row.role, text = row.text, tools = decode(row.tools), error = row.error, notice = row.notice)
+      CoachMessage(id = row.id, role = row.role, text = row.text, tools = decode(row.tools), error = row.error, notice = row.notice, photo = row.photo)
     }
 
   /** Saves [message], or replaces the saved copy with the same id. */
@@ -59,6 +59,7 @@ constructor(
         error = message.error,
         notice = message.notice,
         createdAt = clock.instant(),
+        photo = message.photo,
       )
     )
     chat.trim(MAX_MESSAGES)
